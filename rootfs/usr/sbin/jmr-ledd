@@ -164,7 +164,7 @@ while true; do
             set_group power green on
             p_desc="usb_full"
         elif [ "$chg_mode" -ne 0 ]; then
-            [ "$LED_MODE" = "quiet" ] && set_group power amber on || set_group power amber heartbeat
+            set_group power amber on
             p_desc="charging(${vbat_mv}mV)"
         else
             set_group power cyan on
@@ -201,10 +201,22 @@ while true; do
             case "$rv" in ''|*[!0-9-]*) ;; *) last_rsrp="$rv" ;; esac
         fi
         if [ "$last_rsrp" -lt -108 ] 2>/dev/null; then
-            [ "$LED_MODE" = "quiet" ] && set_group lte amber on || set_group lte amber net wwan0
+            if [ "$LED_MODE" = "quiet" ]; then
+                set_group lte amber on
+            else
+                set_led lte_red on
+                set_led lte_green net wwan0
+                set_led lte_blue off
+            fi
             l_desc="lte_weak(${last_rsrp}dBm)"
         elif [ "$last_rsrp" -lt -95 ] 2>/dev/null; then
-            [ "$LED_MODE" = "quiet" ] && set_group lte cyan on || set_group lte cyan net wwan0
+            if [ "$LED_MODE" = "quiet" ]; then
+                set_group lte cyan on
+            else
+                set_led lte_red off
+                set_led lte_green net wwan0
+                set_led lte_blue on
+            fi
             l_desc="lte_fair(${last_rsrp}dBm)"
         else
             [ "$LED_MODE" = "quiet" ] && set_group lte green on || set_group lte green net wwan0
@@ -302,7 +314,9 @@ while true; do
         [ "$LED_MODE" = "quiet" ] && set_group wifi blue on || set_group wifi blue blink 250 250
         w_desc="wifi_connecting"
     elif [ "$bt_conn" -eq 1 ]; then
-        [ "$bt_play" -eq 1 ] && [ "$LED_MODE" != "quiet" ] && set_group wifi purple heartbeat || set_group wifi purple on
+        set_led wifi_red on
+        set_led wifi_green off
+        [ "$bt_play" -eq 1 ] && [ "$LED_MODE" != "quiet" ] && set_led wifi_blue heartbeat || set_led wifi_blue on
         w_desc="bt_only"
     else
         WIFI_MODE="repeater"
