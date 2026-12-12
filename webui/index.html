@@ -56,6 +56,7 @@ pre{background:#0b1015;border:1px solid var(--line);border-radius:7px;padding:8p
     <span class="chip">RAM <b id="c_ram">-</b></span>
     <span class="chip">Batt <b id="c_batt">-</b></span>
     <span class="chip">Up <b id="c_up">-</b></span>
+    <span class="chip" title="LED indicator state">LEDs <select id="c_led" onchange="setLed(this.value)" style="width:auto;padding:1px 4px;font-size:11.5px;border:0;background:transparent"><option value="normal">Normal</option><option value="quiet">Quiet</option><option value="off">Off</option></select></span>
     <button class="sm" onclick="loadStatus()">Refresh</button>
   </div>
 </header>
@@ -211,6 +212,8 @@ async function loadStatus(){
     $('c_ram').textContent=S.mem_used+'/'+S.mem_tot+' MB ('+S.mem_avail+' free)';
     $('c_batt').textContent=(S.batt.pct!==''?S.batt.pct+'% ':'')+(S.batt.vbat||'-')+' '+S.batt.state;
     $('c_up').textContent=fmtUp(S.uptime);
+    if(S.led_mode&&document.activeElement!==$('c_led'))$('c_led').value=S.led_mode;
+    if(S.led_sum)$('c_led').parentElement.title=S.led_sum;
 
     // Wi-Fi
     $('w_mode_tag').textContent='Config: '+W.cfg_mode;
@@ -307,6 +310,7 @@ function scanBt(t){toast('Scanning Bluetooth 5s...');runAction('bt_scan',{transp
 function devBt(m,a){runAction('bt_dev',{mac:m,act:a},800)}
 function audioAct(a){runAction('audio_act',{act:a,file:$('ba_file').value},1000)}
 function setVol(v){$('ba_vol_txt').textContent=v;runAction('audio_act',{act:'vol',val:v},300)}
+function setLed(m){runAction('led_save',{mode:m},4200)}
 
 loadStatus();
 </script>

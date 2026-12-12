@@ -258,8 +258,10 @@ cmd_status() {
     emit_json "$(
     printf '{'
     printf '"ok":true,'
-    printf '"sys":{"host":"%s","uptime":%d,"mem_tot":%d,"mem_used":%d,"mem_avail":%d,"batt":%s},' \
-        "$(jstr "$host_n")" "$up_s" "$mem_tot" "$mem_used" "$mem_avail" "$(get_batt_json)"
+    LED_MODE="normal"; [ -f /etc/jmr-leds.conf ] && . /etc/jmr-leds.conf
+    led_sum="$(cat /tmp/jmr-leds/summary 2>/dev/null || true)"
+    printf '"sys":{"host":"%s","uptime":%d,"mem_tot":%d,"mem_used":%d,"mem_avail":%d,"led_mode":"%s","led_sum":"%s","batt":%s},' \
+        "$(jstr "$host_n")" "$up_s" "$mem_tot" "$mem_used" "$mem_avail" "$(jstr "$LED_MODE")" "$(jstr "$led_sum")" "$(get_batt_json)"
     printf '"wifi":{"cfg_mode":"%s","cfg_sta_ssid":"%s","cfg_sta_pass":"%s","cfg_ap_ssid":"%s","cfg_ap_pass":"%s","cfg_ap_chan":"%s","cfg_ap_cidr":"%s","sta_state":"%s","sta_ssid":"%s","sta_ip":"%s","sta_sig":"%s","sta_freq":"%s","ap_if":"%s","ap_ssid":"%s","ap_ip":"%s","ap_chan":"%s","clients":%s,"log":"%s"},' \
         "$(jstr "$WIFI_MODE")" "$(jstr "$STA_SSID")" "$(jstr "$STA_PASS")" "$(jstr "$AP_SSID")" "$(jstr "$AP_PASS")" "$(jstr "$AP_CHAN")" "$(jstr "$AP_CIDR")" \
         "$(jstr "$sta_state")" "$(jstr "$sta_cur_ssid")" "$(jstr "$sta_ip")" "$(jstr "$sta_sig")" "$(jstr "$sta_freq")" \
@@ -545,6 +547,16 @@ cmd_audio_act() {
     esac
 }
 
+cmd_led_save() {
+    mode="$(get_param mode)"
+    case "$mode" in
+        normal|quiet|off) ;;
+        *) json_err "Invalid LED mode" ;;
+    esac
+    printf 'LED_MODE=%s\n' "$mode" > /etc/jmr-leds.conf || json_err "Failed to write /etc/jmr-leds.conf"
+    json_ok "LED mode set to '$mode'."
+}
+
 OP="$(get_param op)"
 case "$OP" in
     status)    cmd_status ;;
@@ -557,5 +569,6 @@ case "$OP" in
     bt_scan)   cmd_bt_scan ;;
     bt_dev)    cmd_bt_dev ;;
     audio_act) cmd_audio_act ;;
+    led_save)  cmd_led_save ;;
     *) json_err "Unknown operation '$OP'" ;;
 esac

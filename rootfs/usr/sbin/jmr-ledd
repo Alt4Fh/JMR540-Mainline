@@ -1,5 +1,6 @@
 #!/bin/sh
 STATE_DIR="/tmp/jmr-leds"
+CONF="/etc/jmr-leds.conf"
 rm -rf "$STATE_DIR"
 mkdir -p "$STATE_DIR"
 
@@ -8,6 +9,10 @@ for p in /sys/class/leds/power_* /sys/class/leds/lte_* /sys/class/leds/wifi_*; d
     echo none > "$p/trigger" 2>/dev/null || true
     echo 0 > "$p/brightness" 2>/dev/null || true
 done
+
+read_sys() {
+    cat "$1" 2>/dev/null | tr -d '\r\n'
+}
 
 set_led() {
     local LED="$1"
@@ -28,6 +33,15 @@ set_led() {
         on)
             echo none > "$BASE/trigger" 2>/dev/null || true
             echo 1 > "$BASE/brightness" 2>/dev/null || true
+            ;;
+        heartbeat)
+            if grep -q heartbeat "$BASE/trigger" 2>/dev/null; then
+                echo heartbeat > "$BASE/trigger" 2>/dev/null || true
+            else
+                echo timer > "$BASE/trigger" 2>/dev/null || true
+                echo 150 > "$BASE/delay_on" 2>/dev/null || true
+                echo 850 > "$BASE/delay_off" 2>/dev/null || true
+            fi
             ;;
         blink)
             if grep -q timer "$BASE/trigger" 2>/dev/null; then
@@ -58,55 +72,156 @@ set_led() {
     echo "$SIG" > "$STATE_DIR/$LED"
 }
 
+# Set compound RGB colors: off, red, green, blue, amber (R+G), cyan (G+B), purple (R+B), white (R+G+B)
 set_group() {
-    local G="$1"
-    local C="$2"
-    local M="$3"
-    local A1="$4"
-    local A2="$5"
-    local col
-    for col in red green blue; do
-        if [ "$col" = "$C" ]; then
-            set_led "${G}_${col}" "$M" "$A1" "$A2"
-        else
-            set_led "${G}_${col}" off
+    local G="$1" C="$2" M="$3" A1="$4" A2="$5"
+    local r=0 g=0 b=0
+    case "$C" in
+        red)    r=1 ;;
+        green)  g=1 ;;
+        blue)   b=1 ;;
+        amber)  r=1; g=1 ;;
+        cyan)   g=1; b=1 ;;
+        purple) r=1; b=1 ;;
+        white)  r=1; g=1; b=1 ;;
+        off)    ;;
+    esac
+    [ "$r" -eq 1 ] && set_led "${G}_red" "$M" "$A1" "$A2" || set_led "${G}_red" off
+    [ "$g" -eq 1 ] && set_led "${G}_green" "$M" "$A1" "$A2" || set_led "${G}_green" off
+    [ "$b" -eq 1 ] && set_led "${G}_blue" "$M" "$A1" "$A2" || set_led "${G}_blue" off
+}
+
+# Read VBAT (mV) from PM8019 VADC, charger state from SMB358, and max thermal temp (mC)
+read_power_hw() {
+    vbat_mv=0; on_usb=0; chg_mode=0; chg_full=0; max_temp=0
+    for tz in /sys/class/thermal/thermal_zone*/temp; do
+        [ -r "$tz" ] || continue
+        t="$(read_sys "$tz")"
+        case "$t" in ''|*[!0-9-]*) t=0 ;; esac
+        [ "$t" -gt "$max_temp" ] && max_temp="$t"
+    done
+    for iio in /sys/bus/iio/devices/iio:device*; do
+        [ -d "$iio" ] || continue
+        vsys_uv="$(read_sys "$iio/in_voltage7_input")"
+        raw6="$(read_sys "$iio/in_voltage6_raw")"
+        raw7="$(read_sys "$iio/in_voltage7_raw")"
+        raw14="$(read_sys "$iio/in_voltage14_raw")"
+        if [ -n "$vsys_uv" ]; then
+            vbat_mv="$(awk -v vs="$vsys_uv" -v r6="${raw6:-0}" -v r7="${raw7:-0}" -v r14="${raw14:-0}" 'BEGIN{
+                vb = vs;
+                if (r6 > r14 && r7 > r14) vb = vs * (r6 - r14) / (r7 - r14);
+                printf "%d", int(vb / 1000.0);
+            }')"
+            break
         fi
     done
+    if [ -e /dev/i2c-0 ] && command -v i2cget >/dev/null 2>&1; then
+        irq_e="$(i2cget -f -y 0 0x57 0x39 2>/dev/null || true)"
+        stat_c="$(i2cget -f -y 0 0x57 0x3d 2>/dev/null || true)"
+        if [ -n "$irq_e" ] && [ -n "$stat_c" ]; then
+            ie=$((irq_e)); sc=$((stat_c))
+            [ $((ie & 0x01)) -eq 0 ] && on_usb=1
+            chg_mode=$(( (sc & 0x06) >> 1 ))
+            [ $((sc & 0x20)) -ne 0 ] && chg_full=1
+        fi
+    fi
 }
 
 tick=0
 last_qmi="INIT"
+last_rsrp=0
 while true; do
-    rproc="$(cat /sys/class/remoteproc/remoteproc0/state 2>/dev/null || echo missing)"
-    lte_booting=""
-    pgrep -f "/usr/sbin/jmr-lte-boot" >/dev/null 2>&1 && lte_booting=1
-    wifi_booting=""
-    pgrep -f "/sbin/jmr-wifi" >/dev/null 2>&1 && wifi_booting=1
+    LED_MODE="normal"
+    [ -f "$CONF" ] && . "$CONF"
 
-    # Power LED
-    if [ -n "$lte_booting" ] || [ -n "$wifi_booting" ]; then
-        set_group power blue blink 500 500
+    rproc="$(read_sys /sys/class/remoteproc/remoteproc0/state)"
+    [ -z "$rproc" ] && rproc="missing"
+    lte_booting=""; pgrep -f "/usr/sbin/jmr-lte-boot" >/dev/null 2>&1 && lte_booting=1
+    wifi_booting=""; pgrep -f "/sbin/jmr-wifi" >/dev/null 2>&1 && wifi_booting=1
+
+    # Power / Battery / Thermal telemetry (check every loop; sysfs+2 i2c reads = <5ms)
+    read_power_hw
+    p_desc="ok"
+    if [ "$max_temp" -ge 75000 ]; then
+        set_group power red blink 150 150
+        p_desc="overheat(${max_temp}mC)"
+    elif [ "$LED_MODE" = "off" ]; then
+        if [ "$on_usb" -eq 0 ] && [ "$vbat_mv" -gt 0 ] && [ "$vbat_mv" -lt 3480 ]; then
+            set_group power red blink 150 150
+            p_desc="crit_batt(${vbat_mv}mV)"
+        else
+            set_group power off
+            p_desc="off"
+        fi
+    elif [ -n "$lte_booting" ] || [ -n "$wifi_booting" ]; then
+        [ "$LED_MODE" = "quiet" ] && set_group power blue on || set_group power blue blink 250 250
+        p_desc="starting"
     elif [ "$rproc" != "running" ]; then
-        set_group power red blink 200 200
+        [ "$LED_MODE" = "quiet" ] && set_group power red on || set_group power red blink 200 200
+        p_desc="modem_down"
+    elif [ "$on_usb" -eq 1 ]; then
+        if [ "$chg_full" -eq 1 ] || { [ "$chg_mode" -eq 0 ] && [ "$vbat_mv" -ge 4150 ]; }; then
+            set_group power green on
+            p_desc="usb_full"
+        elif [ "$chg_mode" -ne 0 ]; then
+            [ "$LED_MODE" = "quiet" ] && set_group power amber on || set_group power amber heartbeat
+            p_desc="charging(${vbat_mv}mV)"
+        else
+            set_group power cyan on
+            p_desc="usb_idle"
+        fi
+    elif [ "$vbat_mv" -gt 0 ]; then
+        if [ "$vbat_mv" -lt 3480 ]; then
+            set_group power red blink 150 150
+            p_desc="batt_crit(${vbat_mv}mV)"
+        elif [ "$vbat_mv" -lt 3600 ]; then
+            [ "$LED_MODE" = "quiet" ] && set_group power red on || set_group power red blink 600 600
+            p_desc="batt_low(${vbat_mv}mV)"
+        elif [ "$vbat_mv" -lt 3800 ]; then
+            set_group power amber on
+            p_desc="batt_med(${vbat_mv}mV)"
+        else
+            [ "$LED_MODE" = "quiet" ] && set_group power green on || set_group power green heartbeat
+            p_desc="batt_high(${vbat_mv}mV)"
+        fi
     else
         set_group power green on
+        p_desc="on"
     fi
 
     # LTE LED
-    if ip route show default dev wwan0 2>/dev/null | grep -q default && \
-       ip -4 addr show dev wwan0 2>/dev/null | grep -q inet; then
-        set_group lte green net wwan0
+    l_desc="off"
+    if [ "$LED_MODE" = "off" ]; then
+        set_group lte off
+    elif ip route show default dev wwan0 2>/dev/null | grep -q default && \
+         ip -4 addr show dev wwan0 2>/dev/null | grep -q inet; then
+        if [ $((tick % 3)) -eq 0 ] || [ "$last_rsrp" -eq 0 ]; then
+            sig="$(timeout 2 qmicli -d qrtr://3 -p --nas-get-signal-strength 2>/dev/null || true)"
+            rv="$(printf '%s\n' "$sig" | awk "/^RSRP:/{f=1;next} f&&/Network/{sub(/.*: '/,\"\"); sub(/ dBm.*/,\"\"); print int(\$0); exit}")"
+            case "$rv" in ''|*[!0-9-]*) ;; *) last_rsrp="$rv" ;; esac
+        fi
+        if [ "$last_rsrp" -lt -108 ] 2>/dev/null; then
+            [ "$LED_MODE" = "quiet" ] && set_group lte amber on || set_group lte amber net wwan0
+            l_desc="lte_weak(${last_rsrp}dBm)"
+        elif [ "$last_rsrp" -lt -95 ] 2>/dev/null; then
+            [ "$LED_MODE" = "quiet" ] && set_group lte cyan on || set_group lte cyan net wwan0
+            l_desc="lte_fair(${last_rsrp}dBm)"
+        else
+            [ "$LED_MODE" = "quiet" ] && set_group lte green on || set_group lte green net wwan0
+            l_desc="lte_strong(${last_rsrp}dBm)"
+        fi
     elif [ "$rproc" != "running" ]; then
-        set_group lte red blink 200 200
+        [ "$LED_MODE" = "quiet" ] && set_group lte red on || set_group lte red blink 200 200
+        l_desc="modem_down"
     else
         if [ $((tick % 3)) -eq 0 ] || [ "$last_qmi" = "INIT" ]; then
-            card="$(qmicli -d qrtr://3 -p --uim-get-card-status 2>/dev/null || true)"
-            if echo "$card" | grep -q "Card state: 'absent'"; then
+            card="$(timeout 2 qmicli -d qrtr://3 -p --uim-get-card-status 2>/dev/null || true)"
+            if echo "$card" | grep -qE "Card state: '(absent|error: no-atr-received)"; then
                 last_qmi="NO_SIM"
             elif echo "$card" | grep -q "Card state: 'error:"; then
                 last_qmi="SIM_ERR"
             elif echo "$card" | grep -q "Card state: 'present'"; then
-                serv="$(qmicli -d qrtr://3 -p --nas-get-serving-system 2>/dev/null || true)"
+                serv="$(timeout 2 qmicli -d qrtr://3 -p --nas-get-serving-system 2>/dev/null || true)"
                 if echo "$serv" | grep -q "Registration state: 'registered'"; then
                     last_qmi="REG"
                 else
@@ -117,25 +232,91 @@ while true; do
             fi
         fi
         case "$last_qmi" in
-            NO_SIM)  set_group lte red on ;;
-            SIM_ERR) set_group lte red blink 400 400 ;;
-            REG)     set_group lte blue on ;;
-            *)       set_group lte blue blink 400 400 ;;
+            NO_SIM)
+                if [ "$LED_MODE" = "quiet" ]; then
+                    set_group lte off
+                else
+                    set_group lte red blink 100 2900
+                fi
+                l_desc="no_sim"
+                ;;
+            SIM_ERR)
+                [ "$LED_MODE" = "quiet" ] && set_group lte red on || set_group lte red blink 350 350
+                l_desc="sim_err"
+                ;;
+            REG)
+                set_group lte blue on
+                l_desc="sim_ready"
+                ;;
+            *)
+                [ "$LED_MODE" = "quiet" ] && set_group lte blue on || set_group lte blue blink 400 400
+                l_desc="searching"
+                ;;
         esac
     fi
 
-    # Wi-Fi LED
-    if ip link show ap0 2>/dev/null | grep -q "UP" && \
-       wpa_cli -i wlan0 status 2>/dev/null | grep -q "wpa_state=COMPLETED"; then
-        set_group wifi green net ap0
+    # Wi-Fi + Bluetooth LED
+    bt_conn=0
+    ls /sys/class/bluetooth/hci0:* >/dev/null 2>&1 && bt_conn=1
+    bt_play=0
+    (pgrep -x mpg123 >/dev/null 2>&1 || pgrep -x aplay >/dev/null 2>&1) && bt_play=1
+
+    w_desc="off"
+    if [ "$LED_MODE" = "off" ]; then
+        set_group wifi off
+    elif ip link show ap0 2>/dev/null | grep -q "UP" && \
+         wpa_cli -i wlan0 status 2>/dev/null | grep -q "wpa_state=COMPLETED"; then
+        set_led wifi_red off
+        [ "$LED_MODE" = "quiet" ] && set_led wifi_green on || set_led wifi_green net ap0
+        if [ "$bt_play" -eq 1 ] && [ "$LED_MODE" != "quiet" ]; then
+            set_led wifi_blue heartbeat
+            w_desc="repeater+bt_audio"
+        elif [ "$bt_conn" -eq 1 ]; then
+            set_led wifi_blue on
+            w_desc="repeater+bt"
+        else
+            set_led wifi_blue off
+            w_desc="repeater"
+        fi
+    elif wpa_cli -i wlan0 status 2>/dev/null | grep -q "wpa_state=COMPLETED"; then
+        set_led wifi_red off
+        [ "$LED_MODE" = "quiet" ] && set_led wifi_green on || set_led wifi_green net wlan0
+        if [ "$bt_play" -eq 1 ] && [ "$LED_MODE" != "quiet" ]; then
+            set_led wifi_blue heartbeat
+            w_desc="sta+bt_audio"
+        else
+            set_led wifi_blue on
+            w_desc="sta"
+        fi
     elif ip link show wlan0 2>/dev/null | grep -q "UP" && pgrep -x hostapd >/dev/null 2>&1; then
-        set_group wifi blue net wlan0
+        [ "$LED_MODE" = "quiet" ] && set_led wifi_blue on || set_led wifi_blue net wlan0
+        set_led wifi_green off
+        if [ "$bt_conn" -eq 1 ]; then
+            [ "$bt_play" -eq 1 ] && [ "$LED_MODE" != "quiet" ] && set_led wifi_red heartbeat || set_led wifi_red on
+            w_desc="ap+bt"
+        else
+            set_led wifi_red off
+            w_desc="ap"
+        fi
     elif pgrep -x wpa_supplicant >/dev/null 2>&1; then
-        set_group wifi blue blink 250 250
+        [ "$LED_MODE" = "quiet" ] && set_group wifi blue on || set_group wifi blue blink 250 250
+        w_desc="wifi_connecting"
+    elif [ "$bt_conn" -eq 1 ]; then
+        [ "$bt_play" -eq 1 ] && [ "$LED_MODE" != "quiet" ] && set_group wifi purple heartbeat || set_group wifi purple on
+        w_desc="bt_only"
     else
-        set_group wifi red on
+        WIFI_MODE="repeater"
+        [ -f /etc/conf.d/jmr-wifi ] && . /etc/conf.d/jmr-wifi
+        if [ "$WIFI_MODE" = "off" ]; then
+            [ "$LED_MODE" = "quiet" ] && set_group wifi off || set_group wifi red blink 100 2900
+            w_desc="wifi_off"
+        else
+            set_group wifi red on
+            w_desc="wifi_down"
+        fi
     fi
 
+    printf 'mode=%s power=%s lte=%s wifi=%s\n' "$LED_MODE" "$p_desc" "$l_desc" "$w_desc" > "$STATE_DIR/summary"
     tick=$((tick + 1))
     sleep 4
 done
