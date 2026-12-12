@@ -1,0 +1,18 @@
+#!/bin/sh
+# Minimal zero-idle-CPU button listener for WPS key (/dev/input/event2)
+# Short press toggles /usr/sbin/jmr-wardrive on/off.
+DEV="/dev/input/event2"
+[ -c "$DEV" ] || exit 0
+
+while true; do
+    line="$(dd if="$DEV" bs=16 count=1 2>/dev/null | hexdump -v -e '2/4 "%u " 2/2 "%u " 1/4 "%d\n"')"
+    if [ -z "$line" ]; then
+        sleep 1
+        continue
+    fi
+    set -- $line
+    # type=1 (EV_KEY), val=0 (key release)
+    if [ "$3" = "1" ] && [ "$5" = "0" ]; then
+        /usr/sbin/jmr-wardrive toggle 5 >/var/log/jmr-wardrive.log 2>&1 || true
+    fi
+done

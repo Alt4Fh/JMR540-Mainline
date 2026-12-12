@@ -557,18 +557,236 @@ cmd_led_save() {
     json_ok "LED mode set to '$mode'."
 }
 
+valid_target() {
+    printf '%s' "$1" | grep -Eq '^[A-Za-z0-9.:_-]{1,128}$'
+}
+
+cmd_rf_status() {
+    # Wardrive state
+    wd_run=0; wd_sess=""; wd_cyc=0; wd_w=0; wd_l=0; wd_b=0; wd_upd=""
+    [ -f /run/jmr-wardrive.pid ] && kill -0 "$(cat /run/jmr-wardrive.pid 2>/dev/null)" 2>/dev/null && wd_run=1
+    if [ -f /tmp/jmr-wardrive/state ]; then
+        while IFS='=' read -r k v; do
+            case "$k" in
+                session) wd_sess="$v" ;;
+                cycles) wd_cyc="$v" ;;
+                wifi_seen) wd_w="$v" ;;
+                lte_seen) wd_l="$v" ;;
+                bt_seen) wd_b="$v" ;;
+                updated) wd_upd="$v" ;;
+            esac
+        done < /tmp/jmr-wardrive/state
+    fi
+
+    # Pcap state
+    pc_run=0; pc_file=""; pc_size=0
+    if [ -f /run/jmr-pcap.pid ] && kill -0 "$(cat /run/jmr-pcap.pid 2>/dev/null)" 2>/dev/null; then
+        pc_run=1
+        pc_file="$(cat /run/jmr-pcap.file 2>/dev/null || true)"
+        [ -n "$pc_file" ] && [ -f "/data/captures/$pc_file" ] && pc_size="$(wc -c < "/data/captures/$pc_file" 2>/dev/null || echo 0)"
+    fi
+
+    # LTE Cells & Band
+    band=""; bw=""
+    cells="[]"
+    if [ "$(cat /sys/class/remoteproc/remoteproc0/state 2>/dev/null)" = "running" ]; then
+        rb="$(timeout 2 qmicli -d qrtr://3 -p --nas-get-rf-band-info 2>/dev/null || true)"
+        band="$(printf '%s\n' "$rb" | sed -n "s/.*Active Band Class: '\([^']*\)'.*/\1/p" | head -n1)"
+        bw="$(printf '%s\n' "$rb" | sed -n "s/.*Bandwidth: '\([^']*\)'.*/\1/p" | head -n1)"
+        cl="$(timeout 2 qmicli -d qrtr://3 -p --nas-get-cell-location-info 2>/dev/null || true)"
+        cells="$(printf '%s\n' "$cl" | awk '
+        function flush() {
+            if (pci != "" && pci != "0" && rsrp != "" && rsrp != "0.0") {
+                role = (pci == serv_pci && earfcn == serv_earfcn) ? "serving" : "neighbor";
+                if (n > 0) printf ",";
+                printf "{\"role\":\"%s\",\"plmn\":\"%s\",\"tac\":\"%s\",\"gcid\":\"%s\",\"pci\":\"%s\",\"band\":\"%s\",\"earfcn\":\"%s\",\"rsrp\":\"%s\",\"rsrq\":\"%s\",\"rssi\":\"%s\"}",
+                    role, plmn, tac, gcid, pci, band, earfcn, rsrp, rsrq, rssi;
+                n++;
+            }
+            pci=""; rsrp=""; rsrq=""; rssi="";
+        }
+        BEGIN { n=0; printf "[" }
+        /^[[:space:]]*PLMN:/ { match($0, /'\''[0-9]+'\''/); if (RSTART>0) plmn=substr($0,RSTART+1,RLENGTH-2); next }
+        /^[[:space:]]*Tracking Area Code:/ { match($0, /'\''[0-9]+'\''/); if (RSTART>0) tac=substr($0,RSTART+1,RLENGTH-2); next }
+        /^[[:space:]]*Global Cell ID:/ { match($0, /'\''[0-9]+'\''/); if (RSTART>0) gcid=substr($0,RSTART+1,RLENGTH-2); next }
+        /^[[:space:]]*Serving Cell ID:/ { match($0, /'\''[0-9]+'\''/); if (RSTART>0) serv_pci=substr($0,RSTART+1,RLENGTH-2); next }
+        /EUTRA Absolute RF Channel Number:/ {
+            flush();
+            line=$0;
+            match(line, /'\''[0-9]+'\''/);
+            if (RSTART>0) earfcn=substr(line,RSTART+1,RLENGTH-2);
+            band="";
+            if (match(line, /\([^)]+\)/)) band=substr(line,RSTART+1,RLENGTH-2);
+            if (serv_earfcn == "") serv_earfcn = earfcn;
+            next;
+        }
+        /^[[:space:]]*Cell \[[0-9]+\]:/ { flush(); next }
+        /^[[:space:]]*Physical Cell ID:/ { match($0, /'\''[0-9]+'\''/); if (RSTART>0) pci=substr($0,RSTART+1,RLENGTH-2); next }
+        /^[[:space:]]*RSRQ:/ { match($0, /'\''[-0-9.]+'\''/); if (RSTART>0) rsrq=substr($0,RSTART+1,RLENGTH-2); next }
+        /^[[:space:]]*RSRP:/ { match($0, /'\''[-0-9.]+'\''/); if (RSTART>0) rsrp=substr($0,RSTART+1,RLENGTH-2); next }
+        /^[[:space:]]*RSSI:/ { match($0, /'\''[-0-9.]+'\''/); if (RSTART>0) rssi=substr($0,RSTART+1,RLENGTH-2); next }
+        END { flush(); printf "]" }')"
+    fi
+
+    # Saved files in /data/wardrive and /data/captures
+    files="["
+    first=1
+    for dir in wardrive captures; do
+        [ -d "/data/$dir" ] || continue
+        for f in $(ls -t "/data/$dir" 2>/dev/null | head -n 40); do
+            [ -f "/data/$dir/$f" ] || continue
+            sz="$(wc -c < "/data/$dir/$f" 2>/dev/null || echo 0)"
+            [ "$first" -eq 0 ] && files="${files},"
+            first=0
+            files="${files}{\"dir\":\"$dir\",\"name\":\"$(jstr "$f")\",\"size\":$sz}"
+        done
+    done
+    files="${files}]"
+
+    emit_json "$(printf '{"ok":true,"wd":{"running":%d,"session":"%s","cycles":%d,"wifi":%d,"lte":%d,"bt":%d,"updated":"%s"},"pcap":{"running":%d,"file":"%s","size":%d},"lte_rf":{"band":"%s","bw":"%s","cells":%s},"files":%s}' \
+        "$wd_run" "$(jstr "$wd_sess")" "${wd_cyc:-0}" "${wd_w:-0}" "${wd_l:-0}" "${wd_b:-0}" "$(jstr "$wd_upd")" \
+        "$pc_run" "$(jstr "$pc_file")" "${pc_size:-0}" "$(jstr "$band")" "$(jstr "$bw")" "$cells" "$files")"
+}
+
+cmd_wardrive_act() {
+    act="$(get_param act)"
+    iv="$(get_param interval)"
+    case "$iv" in ''|*[!0-9]*) iv=5 ;; esac
+    case "$act" in
+        start)
+            out="$(/usr/sbin/jmr-wardrive start "$iv" 2>&1)" || json_err "$out"
+            json_ok "$out"
+            ;;
+        stop)
+            out="$(/usr/sbin/jmr-wardrive stop 2>&1)" || json_err "$out"
+            json_ok "$out"
+            ;;
+        snap)
+            out="$(/usr/sbin/jmr-wardrive snap 2>&1)" || json_err "$out"
+            json_ok "$out"
+            ;;
+        *) json_err "Unknown wardrive action" ;;
+    esac
+}
+
+cmd_pcap_act() {
+    act="$(get_param act)"
+    case "$act" in
+        stop)
+            if [ -f /run/jmr-pcap.pid ]; then
+                kill "$(cat /run/jmr-pcap.pid 2>/dev/null)" 2>/dev/null || true
+                rm -f /run/jmr-pcap.pid /run/jmr-pcap.file
+            fi
+            killall tcpdump 2>/dev/null || true
+            json_ok "Packet capture stopped."
+            ;;
+        start)
+            [ -f /run/jmr-pcap.pid ] && kill -0 "$(cat /run/jmr-pcap.pid 2>/dev/null)" 2>/dev/null && json_err "Capture already running"
+            iface="$(get_param iface)"
+            case "$iface" in
+                wlan0|ap0|wwan0|usb0|any) ;;
+                *) json_err "Invalid interface" ;;
+            esac
+            cnt="$(get_param count)"
+            case "$cnt" in ''|*[!0-9]*) cnt=1000 ;; esac
+            [ "$cnt" -lt 10 ] && cnt=10
+            [ "$cnt" -gt 20000 ] && cnt=20000
+            flt="$(get_param filter)"
+            if [ -n "$flt" ]; then
+                printf '%s' "$flt" | grep -Eq '^[A-Za-z0-9 .:/_-]{1,96}$' || json_err "Invalid BPF filter characters"
+            fi
+            mkdir -p /data/captures
+            fn="cap_${iface}_$(date -u +%Y%m%d_%H%M%S).pcap"
+            printf '%s\n' "$fn" > /run/jmr-pcap.file
+            if [ -n "$flt" ]; then
+                nohup tcpdump -i "$iface" -n -s 256 -c "$cnt" -w "/data/captures/$fn" $flt >/var/log/jmr-pcap.log 2>&1 </dev/null &
+            else
+                nohup tcpdump -i "$iface" -n -s 256 -c "$cnt" -w "/data/captures/$fn" >/var/log/jmr-pcap.log 2>&1 </dev/null &
+            fi
+            echo $! > /run/jmr-pcap.pid
+            sleep 1
+            kill -0 "$(cat /run/jmr-pcap.pid 2>/dev/null)" 2>/dev/null || {
+                err="$(tail -n 3 /var/log/jmr-pcap.log 2>/dev/null)"
+                rm -f /run/jmr-pcap.pid /run/jmr-pcap.file
+                json_err "tcpdump failed: $err"
+            }
+            json_ok "Capturing up to $cnt packets on $iface -> $fn"
+            ;;
+        *) json_err "Unknown pcap action" ;;
+    esac
+}
+
+cmd_rf_dl() {
+    dir="$(get_param dir)"
+    fn="$(get_param file)"
+    case "$dir" in wardrive|captures) ;; *) json_err "Invalid folder" ;; esac
+    printf '%s' "$fn" | grep -Eq '^[A-Za-z0-9._-]+$' || json_err "Invalid filename"
+    fp="/data/$dir/$fn"
+    [ -f "$fp" ] || json_err "File not found"
+    sz="$(wc -c < "$fp")"
+    printf 'Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename="%s"\r\nContent-Length: %s\r\n\r\n' "$fn" "$sz"
+    cat "$fp"
+    exit 0
+}
+
+cmd_rf_del() {
+    dir="$(get_param dir)"
+    fn="$(get_param file)"
+    case "$dir" in wardrive|captures) ;; *) json_err "Invalid folder" ;; esac
+    printf '%s' "$fn" | grep -Eq '^[A-Za-z0-9._-]+$' || json_err "Invalid filename"
+    fp="/data/$dir/$fn"
+    [ -f "$fp" ] || json_err "File not found"
+    rm -f "$fp" || json_err "Delete failed"
+    json_ok "Deleted $fn."
+}
+
+cmd_net_diag() {
+    tool="$(get_param tool)"
+    tgt="$(get_param target)"
+    case "$tool" in
+        ping)
+            valid_target "$tgt" || json_err "Invalid target"
+            out="$(timeout 10 ping -c 4 -W 2 "$tgt" 2>&1 || true)"
+            ;;
+        trace)
+            valid_target "$tgt" || json_err "Invalid target"
+            out="$(timeout 15 traceroute -n -w 2 -m 12 "$tgt" 2>&1 || true)"
+            ;;
+        dns)
+            valid_target "$tgt" || json_err "Invalid domain"
+            out="$(printf '=== Local Adblock DNS (192.168.10.1) ===\n%s\n=== Direct Cloudflare (1.1.1.1) ===\n%s\n' \
+                "$(timeout 4 nslookup "$tgt" 192.168.10.1 2>&1 || true)" \
+                "$(timeout 4 nslookup "$tgt" 1.1.1.1 2>&1 || true)")"
+            ;;
+        neigh)
+            out="$(ip neigh show 2>&1)"
+            ;;
+        ifstat)
+            out="$(ip -s -h link show 2>&1)"
+            ;;
+        *) json_err "Unknown diagnostic tool" ;;
+    esac
+    emit_json "$(printf '{"ok":true,"out":"%s"}' "$(jstr "$out")")"
+}
+
 OP="$(get_param op)"
 case "$OP" in
-    status)    cmd_status ;;
-    wifi_scan) cmd_wifi_scan ;;
-    wifi_save) cmd_wifi_save ;;
-    wifi_act)  cmd_wifi_act ;;
-    lte_save)  cmd_lte_save ;;
-    lte_act)   cmd_lte_act ;;
-    bt_ctrl)   cmd_bt_ctrl ;;
-    bt_scan)   cmd_bt_scan ;;
-    bt_dev)    cmd_bt_dev ;;
-    audio_act) cmd_audio_act ;;
-    led_save)  cmd_led_save ;;
+    status)       cmd_status ;;
+    wifi_scan)    cmd_wifi_scan ;;
+    wifi_save)    cmd_wifi_save ;;
+    wifi_act)     cmd_wifi_act ;;
+    lte_save)     cmd_lte_save ;;
+    lte_act)      cmd_lte_act ;;
+    bt_ctrl)      cmd_bt_ctrl ;;
+    bt_scan)      cmd_bt_scan ;;
+    bt_dev)       cmd_bt_dev ;;
+    audio_act)    cmd_audio_act ;;
+    led_save)     cmd_led_save ;;
+    rf_status)    cmd_rf_status ;;
+    wardrive_act) cmd_wardrive_act ;;
+    pcap_act)     cmd_pcap_act ;;
+    rf_dl)        cmd_rf_dl ;;
+    rf_del)       cmd_rf_del ;;
+    net_diag)     cmd_net_diag ;;
     *) json_err "Unknown operation '$OP'" ;;
 esac

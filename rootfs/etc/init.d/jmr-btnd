@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+description="JMR540 physical WPS button listener (toggles wardrive logger)"
+command="/usr/sbin/jmr-btnd"
+command_background=true
+pidfile="/run/jmr-btnd.pid"
+
+depend() {
+    need localmount
+    after modules
+}

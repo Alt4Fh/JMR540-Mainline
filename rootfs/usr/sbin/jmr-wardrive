@@ -1,0 +1,219 @@
+#!/bin/sh
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+
+BASE="/data/wardrive"
+ST_DIR="/tmp/jmr-wardrive"
+PIDFILE="/run/jmr-wardrive.pid"
+mkdir -p "$BASE" "$ST_DIR"
+
+log_ts() {
+    date -u +"%Y-%m-%dT%H:%M:%SZ"
+}
+
+scan_wifi_into() {
+    local csv="$1" ts="$2" seen_file="$3"
+    local out
+    out="$(timeout 8 iw dev wlan0 scan 2>/dev/null || true)"
+    if [ -z "$out" ] && wpa_cli -i wlan0 status >/dev/null 2>&1; then
+        wpa_cli -i wlan0 scan >/dev/null 2>&1 || true
+        sleep 2
+        wpa_cli -i wlan0 scan_results 2>/dev/null | awk -F'\t' -v ts="$ts" -v sf="$seen_file" '
+        NR>1 && $1 ~ /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/ {
+            b=tolower($1); f=int($2); sig=int($3); sec=$4; s=$5;
+            gsub(/,/, " ", s); gsub(/,/, " ", sec);
+            ch=(f>=2412&&f<=2472)?int((f-2407)/5):((f>=5180&&f<=5885)?int((f-5000)/5):0);
+            printf "%s,%s,\"%s\",%d,%d,%d,\"%s\"\n", ts, b, s, ch, f, sig, sec;
+            print b >> sf;
+        }' >> "$csv"
+        return 0
+    fi
+    printf '%s\n' "$out" | awk -v ts="$ts" -v sf="$seen_file" '
+    function flush() {
+        if (bssid != "") {
+            gsub(/"/, "\"\"", ssid);
+            printf "%s,%s,\"%s\",%d,%d,%d,%s\n", ts, bssid, ssid, chan, freq, sig, sec;
+            print bssid >> sf;
+        }
+        bssid=""; ssid=""; sig=-99; freq=0; chan=0; sec="Open";
+    }
+    /^BSS / {
+        flush();
+        bssid = substr($2, 1, 17);
+        next;
+    }
+    /^[[:space:]]*SSID: / { ssid = substr($0, index($0, "SSID: ") + 6); next }
+    /^[[:space:]]*signal: / { sig = int($2); next }
+    /^[[:space:]]*freq: / {
+        freq = int($2);
+        chan = (freq>=2412 && freq<=2472) ? int((freq-2407)/5) : ((freq>=5180 && freq<=5885) ? int((freq-5000)/5) : 0);
+        next;
+    }
+    /^[[:space:]]*RSN:/ { sec = "WPA2/3"; next }
+    /^[[:space:]]*WPA:/ { if (sec == "Open") sec = "WPA"; next }
+    END { flush() }' >> "$csv"
+}
+
+scan_lte_into() {
+    local csv="$1" ts="$2" seen_file="$3"
+    [ "$(cat /sys/class/remoteproc/remoteproc0/state 2>/dev/null)" = "running" ] || return 0
+    local cell
+    cell="$(timeout 2 qmicli -d qrtr://3 -p --nas-get-cell-location-info 2>/dev/null || true)"
+    [ -n "$cell" ] || return 0
+    printf '%s\n' "$cell" | awk -v ts="$ts" -v sf="$seen_file" '
+    function clean(v) { gsub(/.*'\''/, "", v); return v }
+    function flush_cell() {
+        if (pci != "" && pci != "0" && rsrp != "" && rsrp != "0.0") {
+            role = (pci == serv_pci && earfcn == serv_earfcn) ? "serving" : "neighbor";
+            printf "%s,%s,%s,%s,%s,%s,\"%s\",%s,%s,%s,%s\n",
+                ts, role, plmn, tac, gcid, pci, band, earfcn, rsrp, rsrq, rssi;
+            print earfcn ":" pci >> sf;
+        }
+        pci=""; rsrp=""; rsrq=""; rssi="";
+    }
+    /^[[:space:]]*PLMN:/ { match($0, /'\''[0-9]+'\''/); if (RSTART>0) plmn=substr($0,RSTART+1,RLENGTH-2); next }
+    /^[[:space:]]*Tracking Area Code:/ { match($0, /'\''[0-9]+'\''/); if (RSTART>0) tac=substr($0,RSTART+1,RLENGTH-2); next }
+    /^[[:space:]]*Global Cell ID:/ { match($0, /'\''[0-9]+'\''/); if (RSTART>0) gcid=substr($0,RSTART+1,RLENGTH-2); next }
+    /^[[:space:]]*Serving Cell ID:/ { match($0, /'\''[0-9]+'\''/); if (RSTART>0) serv_pci=substr($0,RSTART+1,RLENGTH-2); next }
+    /EUTRA Absolute RF Channel Number:/ {
+        flush_cell();
+        line=$0;
+        earfcn=line; sub(/.*'\''/, "", earfcn); sub(/'\''.*/, "", earfcn);
+        # Look for numeric earfcn before quote
+        match(line, /'\''[0-9]+'\''/);
+        if (RSTART > 0) earfcn = substr(line, RSTART+1, RLENGTH-2);
+        band="";
+        if (match(line, /\([^)]+\)/)) band = substr(line, RSTART+1, RLENGTH-2);
+        if (serv_earfcn == "") serv_earfcn = earfcn;
+        next;
+    }
+    /^[[:space:]]*Cell \[[0-9]+\]:/ { flush_cell(); next }
+    /^[[:space:]]*Physical Cell ID:/ { match($0, /'\''[0-9]+'\''/); if (RSTART>0) pci=substr($0,RSTART+1,RLENGTH-2); next }
+    /^[[:space:]]*RSRQ:/ { match($0, /'\''[-0-9.]+'\''/); if (RSTART>0) rsrq=substr($0,RSTART+1,RLENGTH-2); next }
+    /^[[:space:]]*RSRP:/ { match($0, /'\''[-0-9.]+'\''/); if (RSTART>0) rsrp=substr($0,RSTART+1,RLENGTH-2); next }
+    /^[[:space:]]*RSSI:/ { match($0, /'\''[-0-9.]+'\''/); if (RSTART>0) rssi=substr($0,RSTART+1,RLENGTH-2); next }
+    END { flush_cell() }' >> "$csv"
+}
+
+scan_bt_into() {
+    local csv="$1" ts="$2" seen_file="$3" do_scan="$4"
+    pgrep -x bluetoothd >/dev/null 2>&1 || return 0
+    timeout 2 bluetoothctl show 2>/dev/null | grep -q "Powered: yes" || return 0
+    if [ "$do_scan" = "1" ]; then
+        timeout 5 bluetoothctl --timeout 4 scan on >/dev/null 2>&1 || true
+    fi
+    for mac in $(timeout 2 bluetoothctl devices 2>/dev/null | awk '/^Device /{print $2}'); do
+        dinf="$(timeout 2 bluetoothctl info "$mac" 2>/dev/null || true)"
+        name="$(printf '%s\n' "$dinf" | sed -n 's/^[[:space:]]*Name: //p' | head -n1 | tr -d '"')"
+        icon="$(printf '%s\n' "$dinf" | sed -n 's/^[[:space:]]*Icon: //p' | head -n1)"
+        rssi="$(printf '%s\n' "$dinf" | sed -n 's/^[[:space:]]*RSSI: 0x[0-9a-fA-F]* (\([-0-9]*\)).*/\1/p' | head -n1)"
+        [ -z "$rssi" ] && rssi="$(printf '%s\n' "$dinf" | sed -n 's/^[[:space:]]*RSSI: \([-0-9]*\).*/\1/p' | head -n1)"
+        printf '%s,%s,"%s","%s",%s\n' "$ts" "$mac" "$name" "$icon" "${rssi:-}" >> "$csv"
+        printf '%s\n' "$mac" >> "$seen_file"
+    done
+}
+
+count_uniq() {
+    [ -s "$1" ] && sort -u "$1" | wc -l || echo 0
+}
+
+run_loop() {
+    local interval="${1:-5}"
+    case "$interval" in ''|*[!0-9]*) interval=5 ;; esac
+    [ "$interval" -lt 2 ] && interval=2
+
+    local stamp
+    stamp="$(date -u +%Y%m%d_%H%M%S)"
+    local wcsv="$BASE/wifi_${stamp}.csv"
+    local lcsv="$BASE/lte_${stamp}.csv"
+    local bcsv="$BASE/bt_${stamp}.csv"
+    local wseen="$ST_DIR/wifi.seen" lseen="$ST_DIR/lte.seen" bseen="$ST_DIR/bt.seen"
+    : > "$wseen"; : > "$lseen"; : > "$bseen"
+
+    echo "Timestamp,BSSID,SSID,Channel,FreqMHz,Signal_dBm,Security" > "$wcsv"
+    echo "Timestamp,Role,PLMN,TAC,CellID,PCI,Band,EARFCN,RSRP_dBm,RSRQ_dB,RSSI_dBm" > "$lcsv"
+    echo "Timestamp,MAC,Name,Icon,RSSI_dBm" > "$bcsv"
+
+    local cyc=0
+    while true; do
+        ts="$(log_ts)"
+        scan_wifi_into "$wcsv" "$ts" "$wseen"
+        scan_lte_into "$lcsv" "$ts" "$lseen"
+        do_bt=0
+        [ $((cyc % 3)) -eq 0 ] && do_bt=1
+        scan_bt_into "$bcsv" "$ts" "$bseen" "$do_bt"
+        cyc=$((cyc + 1))
+
+        wc_u="$(count_uniq "$wseen")"
+        lc_u="$(count_uniq "$lseen")"
+        bc_u="$(count_uniq "$bseen")"
+        printf 'running=1\nsession=%s\ncycles=%d\nwifi_seen=%d\nlte_seen=%d\nbt_seen=%d\nwifi_csv=%s\nlte_csv=%s\nbt_csv=%s\nupdated=%s\n' \
+            "$stamp" "$cyc" "$wc_u" "$lc_u" "$bc_u" "$(basename "$wcsv")" "$(basename "$lcsv")" "$(basename "$bcsv")" "$ts" > "$ST_DIR/state"
+        sleep "$interval"
+    done
+}
+
+is_running() {
+    [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+}
+
+case "${1:-status}" in
+    start)
+        if is_running; then
+            echo "Already running (pid $(cat "$PIDFILE"))"
+            exit 0
+        fi
+        nohup "$0" _loop "${2:-5}" </dev/null >/var/log/jmr-wardrive.log 2>&1 &
+        echo $! > "$PIDFILE"
+        echo "Started wardrive logger (pid $(cat "$PIDFILE"))"
+        ;;
+    stop)
+        if is_running; then
+            kill "$(cat "$PIDFILE")" 2>/dev/null || true
+            sleep 1
+            kill -9 "$(cat "$PIDFILE")" 2>/dev/null || true
+        fi
+        rm -f "$PIDFILE"
+        if [ -f "$ST_DIR/state" ]; then
+            sed -i 's/^running=1/running=0/' "$ST_DIR/state" 2>/dev/null || true
+        fi
+        echo "Stopped wardrive logger"
+        ;;
+    toggle)
+        if is_running; then
+            "$0" stop
+        else
+            "$0" start "${2:-5}"
+        fi
+        ;;
+    snap)
+        stamp="$(date -u +%Y%m%d_%H%M%S)"
+        ts="$(log_ts)"
+        wcsv="$BASE/snap_wifi_${stamp}.csv"
+        lcsv="$BASE/snap_lte_${stamp}.csv"
+        bcsv="$BASE/snap_bt_${stamp}.csv"
+        wseen="$ST_DIR/snap_w.seen"; lseen="$ST_DIR/snap_l.seen"; bseen="$ST_DIR/snap_b.seen"
+        : > "$wseen"; : > "$lseen"; : > "$bseen"
+        echo "Timestamp,BSSID,SSID,Channel,FreqMHz,Signal_dBm,Security" > "$wcsv"
+        echo "Timestamp,Role,PLMN,TAC,CellID,PCI,Band,EARFCN,RSRP_dBm,RSRQ_dB,RSSI_dBm" > "$lcsv"
+        echo "Timestamp,MAC,Name,Icon,RSSI_dBm" > "$bcsv"
+        scan_wifi_into "$wcsv" "$ts" "$wseen"
+        scan_lte_into "$lcsv" "$ts" "$lseen"
+        scan_bt_into "$bcsv" "$ts" "$bseen" 1
+        echo "Snapshot saved: $(basename "$wcsv") ($(count_uniq "$wseen") Wi-Fi), $(basename "$lcsv") ($(count_uniq "$lseen") LTE), $(basename "$bcsv") ($(count_uniq "$bseen") BT)"
+        ;;
+    status)
+        if is_running; then
+            echo "running=1 pid=$(cat "$PIDFILE")"
+        else
+            echo "running=0"
+        fi
+        [ -f "$ST_DIR/state" ] && cat "$ST_DIR/state"
+        ;;
+    _loop)
+        run_loop "$2"
+        ;;
+    *)
+        echo "Usage: $0 {start [sec]|stop|toggle [sec]|snap|status}"
+        exit 1
+        ;;
+esac

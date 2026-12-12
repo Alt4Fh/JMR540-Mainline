@@ -64,7 +64,8 @@ pre{background:#0b1015;border:1px solid var(--line);border-radius:7px;padding:8p
 <div class="tabs">
   <div class="tab on" onclick="tab('wifi',this)">Wi-Fi</div>
   <div class="tab" onclick="tab('lte',this)">LTE Modem</div>
-  <div class="tab" onclick="tab('bt',this)">Bluetooth & Audio</div>
+  <div class="tab" onclick="tab('bt',this)">Bluetooth &amp; Audio</div>
+  <div class="tab" onclick="tab('rf',this);loadRf()">RF &amp; Diag</div>
 </div>
 
 <!-- WIFI -->
@@ -173,6 +174,75 @@ pre{background:#0b1015;border:1px solid var(--line);border-radius:7px;padding:8p
   <div class="card">
     <h2>Bluetooth Devices</h2>
     <div id="b_devs">Loading...</div>
+  </div>
+</section>
+
+<!-- RF & DIAG -->
+<section id="p_rf" class="panel">
+  <div class="card">
+    <h2>Wardrive Field Logger <span style="font-size:11px;color:var(--mut);font-weight:400">(WPS button toggles too)</span></h2>
+    <div class="kv">
+      <div class="kvi"><span>Logger State</span><strong id="rf_st">-</strong></div>
+      <div class="kvi"><span>Unique Wi-Fi APs</span><strong id="rf_w">0</strong></div>
+      <div class="kvi"><span>Unique LTE Cells</span><strong id="rf_l">0</strong></div>
+      <div class="kvi"><span>Unique BT Devices</span><strong id="rf_b">0</strong></div>
+    </div>
+    <div class="row">
+      <label style="margin:0;width:auto">Interval(s)</label>
+      <input id="rf_iv" type="number" min="2" max="60" value="5" style="width:74px">
+      <button class="pri" onclick="wdAct('start')">Start Wardrive</button>
+      <button class="dan" onclick="wdAct('stop')">Stop Wardrive</button>
+      <button onclick="wdAct('snap')">Single Snapshot</button>
+      <button onclick="loadRf()">Refresh RF</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>LTE Tower &amp; Neighbor Scanner <span id="rf_band" class="chip"></span></h2>
+    <div id="rf_cells">Loading...</div>
+  </div>
+
+  <div class="card">
+    <h2>Packet Capture (tcpdump -&gt; /data/captures)</h2>
+    <div class="kv" style="margin-bottom:10px">
+      <div class="kvi"><span>Capture State</span><strong id="pc_st">Idle</strong></div>
+      <div class="kvi"><span>Active File</span><strong id="pc_fn">-</strong></div>
+    </div>
+    <div class="grid">
+      <div><label>Interface</label>
+        <select id="pc_if">
+          <option value="wlan0">wlan0 (Wi-Fi STA)</option>
+          <option value="ap0">ap0 (Wi-Fi Hotspot)</option>
+          <option value="wwan0">wwan0 (LTE)</option>
+          <option value="usb0">usb0 (USB Gadget)</option>
+          <option value="any">any</option>
+        </select>
+      </div>
+      <div><label>Max Packets</label><input id="pc_cnt" type="number" min="10" max="20000" value="1000"></div>
+      <div><label>BPF Filter (optional)</label><input id="pc_flt" placeholder="e.g. port 53 or icmp"></div>
+    </div>
+    <div class="row">
+      <button class="pri" onclick="pcapAct('start')">Start Capture</button>
+      <button class="dan" onclick="pcapAct('stop')">Stop Capture</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Network Diagnostics</h2>
+    <div class="row" style="margin-top:0">
+      <input id="dg_tgt" value="1.1.1.1" placeholder="Host / IP / Domain" style="flex:1;min-width:160px">
+      <button class="pri" onclick="netDiag('ping')">Ping</button>
+      <button onclick="netDiag('trace')">Traceroute</button>
+      <button onclick="netDiag('dns')">DNS Check</button>
+      <button onclick="netDiag('neigh')">ARP / Neighbors</button>
+      <button onclick="netDiag('ifstat')">Interface Stats</button>
+    </div>
+    <pre id="dg_out" style="display:none;max-height:240px"></pre>
+  </div>
+
+  <div class="card">
+    <h2>Saved Logs &amp; Captures (/data)</h2>
+    <div id="rf_files">None</div>
   </div>
 </section>
 </div>
@@ -311,6 +381,31 @@ function devBt(m,a){runAction('bt_dev',{mac:m,act:a},800)}
 function audioAct(a){runAction('audio_act',{act:a,file:$('ba_file').value},1000)}
 function setVol(v){$('ba_vol_txt').textContent=v;runAction('audio_act',{act:'vol',val:v},300)}
 function setLed(m){runAction('led_save',{mode:m},4200)}
+
+async function loadRf(){
+  try{
+    const d=await api('rf_status');
+    if(!d.ok){toast(d.error||'RF status error',1);return}
+    const W=d.wd, P=d.pcap, L=d.lte_rf;
+    $('rf_st').innerHTML=`<span class="dot ${W.running?'ok':''}"></span>${W.running?'Recording ('+esc(W.session)+', #'+W.cycles+')':'Idle'}`;
+    $('rf_w').textContent=W.wifi; $('rf_l').textContent=W.lte; $('rf_b').textContent=W.bt;
+    $('pc_st').innerHTML=`<span class="dot ${P.running?'ok':''}"></span>${P.running?'Capturing':'Idle'}`;
+    $('pc_fn').textContent=P.file?(P.file+' ('+Math.round(P.size/1024)+' KB)'):'-';
+    $('rf_band').textContent=L.band?(L.band+(L.bw?' / '+L.bw+'MHz':'')):'No LTE band';
+    if(L.cells&&L.cells.length){
+      $('rf_cells').innerHTML='<table><tr><th>Role</th><th>Band / EARFCN</th><th>PCI</th><th>RSRP</th><th>RSRQ</th><th>RSSI</th><th>PLMN / CellID</th></tr>'+
+        L.cells.map(c=>`<tr><td><span class="dot ${c.role==='serving'?'ok':'warn'}"></span>${esc(c.role)}</td><td>${esc(c.band)}<br><span style="font-size:11px;color:var(--mut)">EARFCN ${esc(c.earfcn)}</span></td><td>${esc(c.pci)}</td><td>${esc(c.rsrp)} dBm</td><td>${esc(c.rsrq)} dB</td><td>${esc(c.rssi)} dBm</td><td>${esc(c.plmn||'-')}<br><span style="font-size:11px;color:var(--mut)">TAC ${esc(c.tac)} ID ${esc(c.gcid)}</span></td></tr>`).join('')+'</table>';
+    }else $('rf_cells').innerHTML='<span style="color:var(--mut)">Modem offline or no LTE cells visible.</span>';
+    if(d.files&&d.files.length){
+      $('rf_files').innerHTML='<table><tr><th>Folder</th><th>File</th><th>Size</th><th>Actions</th></tr>'+
+        d.files.map(f=>`<tr><td>${esc(f.dir)}</td><td>${esc(f.name)}</td><td>${(f.size/1024).toFixed(1)} KB</td><td class="row" style="margin:0"><a href="/cgi-bin/api.sh?op=rf_dl&dir=${encodeURIComponent(f.dir)}&file=${encodeURIComponent(f.name)}" style="color:#60a5fa;text-decoration:none;font-weight:600;padding:4px 8px">Download</a><button class="sm dan" onclick="delRf('${esc(f.dir)}','${esc(f.name)}')">Delete</button></td></tr>`).join('')+'</table>';
+    }else $('rf_files').innerHTML='<span style="color:var(--mut)">No saved wardrive CSVs or packet captures yet.</span>';
+  }catch(e){toast('RF error: '+e.message,1)}
+}
+async function wdAct(a){toast(a==='snap'?'Running RF snapshot...':'Working...');const r=await api('wardrive_act',{act:a,interval:$('rf_iv').value});if(!r.ok){toast(r.error||'Error',1);return}toast(r.msg);setTimeout(loadRf,700)}
+async function pcapAct(a){const r=await api('pcap_act',{act:a,iface:$('pc_if').value,count:$('pc_cnt').value,filter:$('pc_flt').value});if(!r.ok){toast(r.error||'Error',1);return}toast(r.msg);setTimeout(loadRf,500)}
+async function delRf(dir,f){const r=await api('rf_del',{dir:dir,file:f});if(!r.ok){toast(r.error||'Delete error',1);return}toast(r.msg);loadRf()}
+async function netDiag(t){$('dg_out').style.display='block';$('dg_out').textContent='Running '+t+'...';const r=await api('net_diag',{tool:t,target:$('dg_tgt').value});if(!r.ok){$('dg_out').textContent=r.error||'Failed';return}$('dg_out').textContent=r.out||'(empty)'}
 
 loadStatus();
 </script>

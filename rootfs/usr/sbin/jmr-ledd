@@ -190,7 +190,9 @@ while true; do
         p_desc="on"
     fi
 
-    # LTE LED
+    # LTE LED (stays off until SIM detected, except optional wardrive recording beacon)
+    wd_on=0
+    [ -f /run/jmr-wardrive.pid ] && kill -0 "$(cat /run/jmr-wardrive.pid 2>/dev/null)" 2>/dev/null && wd_on=1
     l_desc="off"
     if [ "$LED_MODE" = "off" ]; then
         set_group lte off
@@ -253,8 +255,13 @@ while true; do
         fi
         case "$last_qmi" in
             NO_SIM)
-                set_group lte off
-                l_desc="no_sim"
+                if [ "$wd_on" -eq 1 ]; then
+                    [ "$LED_MODE" = "quiet" ] && set_group lte blue on || set_group lte blue blink 150 1850
+                    l_desc="wardrive"
+                else
+                    set_group lte off
+                    l_desc="no_sim"
+                fi
                 ;;
             SIM_ERR)
                 [ "$LED_MODE" = "quiet" ] && set_group lte red on || set_group lte red blink 350 350
