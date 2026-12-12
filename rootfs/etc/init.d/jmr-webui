@@ -1,0 +1,11 @@
+#!/sbin/openrc-run
+name="JMR540 Web UI (httpd)"
+command="/bin/busybox-extras"
+command_args="httpd -f -p 0.0.0.0:80 -h /var/www -K 25 -M 16"
+command_background="yes"
+pidfile="/run/jmr-webui.pid"
+
+depend() {
+    need localmount
+    after bootmisc networking
+}

@@ -1,0 +1,234 @@
+#!/bin/sh
+set -e
+
+[ -f /etc/conf.d/jmr-wifi ] && . /etc/conf.d/jmr-wifi
+
+mkdir -p /var/run/wpa_supplicant /var/run/hostapd /var/lib/misc /tmp/wifi /var/log
+
+apply_ssh_acl() {
+    AP_LAN_IF="$1"
+    iptables -F INPUT 2>/dev/null || true
+    iptables -A INPUT -i lo -j ACCEPT
+    iptables -A INPUT -i usb0 -p tcp --dport 22 -j ACCEPT
+    iptables -A INPUT -i usb0 -p tcp --dport 21 -j ACCEPT
+    iptables -A INPUT -i usb0 -p tcp --dport 30000:30100 -j ACCEPT
+    if [ -n "$AP_LAN_IF" ]; then
+        iptables -A INPUT -i "$AP_LAN_IF" -p tcp --dport 22 -j ACCEPT
+        iptables -A INPUT -i "$AP_LAN_IF" -p tcp --dport 21 -j ACCEPT
+        iptables -A INPUT -i "$AP_LAN_IF" -p tcp --dport 30000:30100 -j ACCEPT
+    fi
+    iptables -A INPUT -p tcp --dport 22 -j DROP
+    iptables -A INPUT -p tcp --dport 21 -j DROP
+    iptables -A INPUT -p tcp --dport 30000:30100 -j DROP
+    iptables -A INPUT -i wwan0 -p tcp --dport 80 -j DROP
+}
+
+wait_wlan0() {
+    modprobe ath10k_sdio 2>/dev/null || true
+    w=0
+    while [ "$w" -lt 15 ]; do
+        ip link show wlan0 >/dev/null 2>&1 && return 0
+        w=$((w + 1))
+        sleep 1
+    done
+    echo "wlan0 did not appear" >&2
+    return 1
+}
+
+stop_wifi() {
+    killall wpa_supplicant hostapd dnsmasq udhcpc 2>/dev/null || true
+    sleep 1
+    ip link set ap0 down 2>/dev/null || true
+    iw dev ap0 del 2>/dev/null || true
+    ip link set wlan0 down 2>/dev/null || true
+    iptables -t nat -D POSTROUTING -o wlan0 -j MASQUERADE 2>/dev/null || true
+    apply_ssh_acl ""
+}
+
+start_sta() {
+    SSID="$1"
+    PASS="$2"
+    [ -n "$SSID" ] || { echo "Usage: $0 sta <ssid> [pass]"; exit 1; }
+    wait_wlan0
+    apply_ssh_acl ""
+    echo 100 > /sys/class/net/wlan0/tx_queue_len 2>/dev/null || true
+    ip link set wlan0 up
+    iw dev wlan0 set power_save off 2>/dev/null || true
+    FREQS="${STA_FREQS:-2412 2417 2422 2427 2432 2437 2442 2447 2452 2457 2462}"
+    if [ -n "$PASS" ]; then
+        cat > /tmp/wifi/wpa.conf << WPEOF
+ctrl_interface=/var/run/wpa_supplicant
+ap_scan=1
+p2p_disabled=1
+network={
+    ssid="$SSID"
+    psk="$PASS"
+    key_mgmt=WPA-PSK SAE
+    ieee80211w=1
+    scan_freq=$FREQS
+    freq_list=$FREQS
+    bgscan=""
+}
+WPEOF
+    else
+        cat > /tmp/wifi/wpa.conf << WPEOF
+ctrl_interface=/var/run/wpa_supplicant
+ap_scan=1
+p2p_disabled=1
+network={
+    ssid="$SSID"
+    key_mgmt=NONE
+    scan_freq=$FREQS
+    freq_list=$FREQS
+    bgscan=""
+}
+WPEOF
+    fi
+    wpa_supplicant -B -i wlan0 -c /tmp/wifi/wpa.conf -P /var/run/wpa_supplicant.pid
+    i=0
+    st=""
+    while [ "$i" -lt 30 ]; do
+        st="$(wpa_cli -i wlan0 status 2>/dev/null | grep "^wpa_state=" | cut -d= -f2)"
+        [ "$st" = "COMPLETED" ] && break
+        i=$((i + 1))
+        sleep 1
+    done
+    echo "STA state: $st"
+    [ "$st" = "COMPLETED" ] || { wpa_cli -i wlan0 status 2>/dev/null || true; return 1; }
+    iw dev wlan0 set power_save off 2>/dev/null || true
+    udhcpc -i wlan0 -n -q -t 6 -s /usr/share/udhcpc/default.script
+    [ "$(date +%Y)" -lt 2026 ] && (ntpd -n -q -p pool.ntp.org >/dev/null 2>&1 &)
+    echo 1 > /proc/sys/net/ipv4/ip_forward
+    iptables -t nat -C POSTROUTING -o wlan0 -j MASQUERADE 2>/dev/null || \
+        iptables -t nat -A POSTROUTING -o wlan0 -j MASQUERADE
+}
+
+start_ap() {
+    IFACE="${1:-wlan0}"
+    SSID="${2:-JMR540-Extender}"
+    PASS="${3:-12345678}"
+    CHAN="${4:-1}"
+    IP_CIDR="${5:-192.168.10.1/24}"
+    SUBNET="${IP_CIDR%.*}"
+    echo 100 > /sys/class/net/"$IFACE"/tx_queue_len 2>/dev/null || true
+    ip link set "$IFACE" up
+    ip addr flush dev "$IFACE"
+    ip addr add "$IP_CIDR" dev "$IFACE"
+    apply_ssh_acl "$IFACE"
+    cat > /tmp/wifi/hostapd.conf << HPEOF
+interface=$IFACE
+driver=nl80211
+ctrl_interface=/var/run/hostapd
+ssid=$SSID
+hw_mode=g
+channel=$CHAN
+beacon_int=50
+preamble=1
+dtim_period=1
+ieee80211n=1
+ht_capab=[SHORT-GI-20][RX-STBC1]
+supported_rates=60 90 120 180 240 360 480 540
+basic_rates=60 120 240
+wmm_enabled=1
+uapsd_advertisement_enabled=0
+disassoc_low_ack=0
+ap_max_inactivity=300
+skip_inactivity_poll=1
+max_num_sta=16
+auth_algs=1
+wpa=2
+wpa_passphrase=$PASS
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+wpa_group_rekey=3600
+HPEOF
+    rm -f /var/run/hostapd.pid
+    nohup hostapd -t /tmp/wifi/hostapd.conf >/var/log/hostapd.log 2>&1 </dev/null &
+    echo $! > /var/run/hostapd.pid
+    sleep 1
+    cat > /tmp/wifi/dnsmasq.conf << DNEOF
+user=root
+group=root
+interface=$IFACE
+bind-interfaces
+dhcp-range=${SUBNET}.50,${SUBNET}.150,255.255.255.0,12h
+dhcp-option=option:router,${IP_CIDR%/*}
+dhcp-option=option:dns-server,${IP_CIDR%/*}
+resolv-file=/etc/resolv.conf
+server=1.1.1.1
+server=8.8.8.8
+cache-size=1500
+DNEOF
+    [ -s /etc/dnsmasq.adblock.conf ] && echo "conf-file=/etc/dnsmasq.adblock.conf" >> /tmp/wifi/dnsmasq.conf
+    dnsmasq -C /tmp/wifi/dnsmasq.conf -x /var/run/dnsmasq.pid
+}
+
+start_repeater() {
+    R_STA_SSID="${1:-$STA_SSID}"
+    R_STA_PASS="${2:-$STA_PASS}"
+    R_AP_SSID="${3:-${AP_SSID:-JMR540-Extender}}"
+    R_AP_PASS="${4:-${AP_PASS:-12345678}}"
+    R_AP_CHAN="${5:-${AP_CHAN:-1}}"
+    R_AP_CIDR="${6:-${AP_CIDR:-192.168.10.1/24}}"
+    stop_wifi
+    if ( set -e; start_sta "$R_STA_SSID" "$R_STA_PASS" ); then
+        FREQ="$(iw dev wlan0 link | awk "/freq:/{print int(\$2)}")"
+        CHAN="$R_AP_CHAN"
+        if [ -n "$FREQ" ] && [ "$FREQ" -ge 2412 ] && [ "$FREQ" -le 2472 ]; then
+            CHAN=$(((FREQ - 2407) / 5))
+        fi
+        echo "Adding AP ap0 on channel $CHAN (STA freq=$FREQ MHz)"
+        iw dev wlan0 interface add ap0 type __ap
+        ip link set dev ap0 address 02:03:7f:50:00:02
+        start_ap ap0 "$R_AP_SSID" "$R_AP_PASS" "$CHAN" "$R_AP_CIDR"
+        iw dev wlan0 set power_save off 2>/dev/null || true
+    else
+        echo "STA $R_STA_SSID unreachable; falling back to standalone AP $R_AP_SSID" >&2
+        stop_wifi
+        wait_wlan0
+        start_ap wlan0 "$R_AP_SSID" "$R_AP_PASS" "$R_AP_CHAN" "$R_AP_CIDR"
+    fi
+}
+
+case "$1" in
+    stop)
+        stop_wifi
+        ;;
+    sta)
+        stop_wifi
+        start_sta "${2:-$STA_SSID}" "${3:-$STA_PASS}"
+        ;;
+    ap)
+        stop_wifi
+        wait_wlan0
+        start_ap wlan0 "${2:-${AP_SSID:-JMR540-Mainline}}" "${3:-${AP_PASS:-12345678}}" "${4:-${AP_CHAN:-1}}" "${5:-${AP_CIDR:-192.168.10.1/24}}"
+        ;;
+    repeater)
+        start_repeater "$2" "$3" "$4" "$5" "$6" "$7"
+        ;;
+    auto)
+        case "${WIFI_MODE:-repeater}" in
+            repeater) start_repeater "$STA_SSID" "$STA_PASS" "$AP_SSID" "$AP_PASS" "$AP_CHAN" "$AP_CIDR" ;;
+            sta) stop_wifi; start_sta "$STA_SSID" "$STA_PASS" ;;
+            ap) stop_wifi; wait_wlan0; start_ap wlan0 "$AP_SSID" "$AP_PASS" "$AP_CHAN" "$AP_CIDR" ;;
+            off) stop_wifi ;;
+            *) echo "Unknown WIFI_MODE: $WIFI_MODE" >&2; exit 1 ;;
+        esac
+        ;;
+    status)
+        iw dev
+        echo "--- STA ---"
+        wpa_cli -i wlan0 status 2>/dev/null || true
+        iw dev wlan0 get power_save 2>/dev/null || true
+        echo "--- ADDR ---"
+        ip -4 addr show
+        echo "--- NAT ---"
+        iptables -t nat -L -n -v 2>/dev/null || true
+        echo "--- INPUT ---"
+        iptables -L INPUT -n -v 2>/dev/null || true
+        ;;
+    *)
+        echo "Usage: $0 {auto | sta <ssid> [pass] | ap [ssid] [pass] [chan] | repeater <sta_ssid> <sta_pass> [ap_ssid] [ap_pass] | status | stop}"
+        exit 1
+        ;;
+esac

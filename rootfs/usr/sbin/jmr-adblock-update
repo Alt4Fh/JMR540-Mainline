@@ -1,0 +1,116 @@
+#!/bin/sh
+set -e
+
+OUT="/etc/dnsmasq.adblock.conf"
+TMPDIR="/tmp/jmr-adblock.$$"
+WHITELIST="/etc/jmr-adblock.whitelist"
+mkdir -p "$TMPDIR"
+trap 'rm -rf "$TMPDIR"' EXIT
+
+URLS="
+https://raw.githubusercontent.com/StevenBlack/hosts/refs/heads/master/alternates/fakenews-gambling-porn-social/hosts
+https://raw.githubusercontent.com/ph00lt0/blocklist/master/blocklist.txt
+https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/ultimate.txt
+"
+
+echo "Downloading blocklists..."
+idx=0
+for u in $URLS; do
+    idx=$((idx + 1))
+    wget -q -T 30 -O "$TMPDIR/src_$idx" "$u"
+done
+
+cat "$TMPDIR"/src_* | awk -v wl="$WHITELIST" '
+BEGIN {
+    skip["localhost"] = 1
+    skip["localhost.localdomain"] = 1
+    skip["local"] = 1
+    skip["broadcasthost"] = 1
+    skip["ip6-localhost"] = 1
+    skip["ip6-loopback"] = 1
+    skip["ip6-localnet"] = 1
+    skip["ip6-mcastprefix"] = 1
+    skip["ip6-allnodes"] = 1
+    skip["ip6-allrouters"] = 1
+    skip["ip6-allhosts"] = 1
+    if (wl != "") {
+        while ((getline line < wl) > 0) {
+            gsub(/^[ \t]+|[ \t\r]+$/, "", line)
+            if (line == "" || substr(line, 1, 1) == "#") continue
+            ex[tolower(line)] = 1
+        }
+        close(wl)
+    }
+}
+{
+    gsub(/\r/, "", $0)
+    gsub(/^[ \t]+|[ \t]+$/, "", $0)
+    if ($0 == "" || substr($0, 1, 1) ~ /^[#!\[]/) next
+    if (substr($0, 1, 4) == "@@||") {
+        rest = substr($0, 5)
+        sub(/\$.*$/, "", rest)
+        if (substr(rest, length(rest), 1) == "^") {
+            d = tolower(substr(rest, 1, length(rest) - 1))
+            if (d ~ /^[a-z0-9.-]+\.[a-z0-9-]+$/) ex[d] = 1
+        }
+        next
+    }
+    if (substr($0, 1, 2) == "||") {
+        rest = substr($0, 3)
+        if (index(rest, "$badfilter") > 0) {
+            sub(/\$.*$/, "", rest)
+            if (substr(rest, length(rest), 1) == "^") {
+                bad[tolower(substr(rest, 1, length(rest) - 1))] = 1
+            }
+            next
+        }
+        if (substr(rest, length(rest), 1) == "^" && index(rest, "$") == 0 && index(rest, "/") == 0 && index(rest, "*") == 0) {
+            d = tolower(substr(rest, 1, length(rest) - 1))
+            if (d ~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/ && d !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) {
+                seen[d] = 1
+            }
+        }
+        next
+    }
+    sub(/#.*$/, "", $0)
+    n = split($0, p, /[ \t]+/)
+    d = ""
+    if (n >= 2 && (p[1] == "0.0.0.0" || p[1] == "127.0.0.1")) {
+        d = tolower(p[2])
+    } else if (n == 1) {
+        d = tolower(p[1])
+    }
+    if (d != "" && !(d in skip) && d ~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/ && d !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) {
+        seen[d] = 1
+    }
+}
+END {
+    for (d in bad) delete seen[d]
+    for (d in ex) delete seen[d]
+    for (d in seen) {
+        covered = 0
+        pos = index(d, ".")
+        tmp = d
+        while (pos > 0) {
+            tmp = substr(tmp, pos + 1)
+            if (index(tmp, ".") == 0) break
+            if ((tmp in seen)) { covered = 1; break }
+            pos = index(tmp, ".")
+        }
+        if (!covered) print "local=/" d "/"
+    }
+}
+' | sort -T "$TMPDIR" > "$TMPDIR/merged.conf"
+
+[ -s "$TMPDIR/merged.conf" ] || { echo "Merged list is empty!" >&2; exit 1; }
+dnsmasq --test -C "$TMPDIR/merged.conf"
+mv "$TMPDIR/merged.conf" "$OUT"
+chmod 644 "$OUT"
+sync
+echo "Updated $OUT ($(wc -l < "$OUT") unique domain rules)"
+
+if [ -f /tmp/wifi/dnsmasq.conf ] && pgrep -x dnsmasq >/dev/null 2>&1; then
+    killall dnsmasq 2>/dev/null || true
+    sleep 1
+    dnsmasq -C /tmp/wifi/dnsmasq.conf -x /var/run/dnsmasq.pid
+fi

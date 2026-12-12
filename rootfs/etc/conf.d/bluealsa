@@ -1,0 +1,2 @@
+# Config file for /etc/init.d/bluealsa
+BLUEALSA_CONF="-p a2dp-source -p a2dp-sink"

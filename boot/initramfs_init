@@ -1,0 +1,118 @@
+#!/bin/sh
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev
+mkdir -p /dev/pts /dev/shm /sys/kernel/config /newroot
+mount -t devpts devpts /dev/pts
+mount -t configfs none /sys/kernel/config 2>/dev/null
+
+echo "JMR540 /init (flash) started" > /dev/kmsg 2>/dev/null
+
+led_set() {
+    [ -e "/sys/class/leds/$1/brightness" ] && echo "$2" > "/sys/class/leds/$1/brightness"
+}
+led_set power_red 0
+led_set power_green 0
+led_set power_blue 1
+
+# Wait briefly for UDC controller to probe
+i=0
+UDC=""
+while [ "$i" -lt 30 ]; do
+    for u in /sys/class/udc/*; do
+        [ -e "$u" ] || continue
+        UDC="$(basename "$u")"
+        break
+    done
+    [ -n "$UDC" ] && break
+    i=$((i + 1))
+    usleep 200000 2>/dev/null || sleep 1
+done
+
+# Bring up USB Gadget (CDC ECM Ethernet + CDC ACM Serial)
+if [ -n "$UDC" ] && [ -d /sys/kernel/config/usb_gadget ]; then
+    G=/sys/kernel/config/usb_gadget/g1
+    mkdir -p "$G"
+    echo 0x1d6b > "$G/idVendor"
+    echo 0x0104 > "$G/idProduct"
+    echo 0x0100 > "$G/bcdDevice"
+    echo 0x0200 > "$G/bcdUSB"
+
+    mkdir -p "$G/strings/0x409"
+    echo "JMR540-Mainline" > "$G/strings/0x409/serialnumber"
+    echo "Qualcomm/JioFi3" > "$G/strings/0x409/manufacturer"
+    echo "JMR540 Linux 6.18" > "$G/strings/0x409/product"
+
+    mkdir -p "$G/configs/c.1/strings/0x409"
+    echo "ECM+ACM" > "$G/configs/c.1/strings/0x409/configuration"
+    echo 500 > "$G/configs/c.1/MaxPower"
+
+    mkdir -p "$G/functions/ecm.usb0"
+    echo "02:11:22:33:44:55" > "$G/functions/ecm.usb0/dev_addr"
+    echo "02:11:22:33:44:66" > "$G/functions/ecm.usb0/host_addr"
+    ln -s "$G/functions/ecm.usb0" "$G/configs/c.1/"
+
+    mkdir -p "$G/functions/acm.GS0"
+    ln -s "$G/functions/acm.GS0" "$G/configs/c.1/"
+
+    echo "$UDC" > "$G/UDC"
+    led_set power_green 1
+else
+    led_set power_red 1
+fi
+
+sleep 1
+if ip link show usb0 >/dev/null 2>&1; then
+    ip addr add 192.168.7.1/24 dev usb0 2>/dev/null
+    ip link set usb0 up 2>/dev/null
+fi
+
+# Switch root to persistent Alpine ext4 on microSD (/dev/mmcblk1p1) unless bypassed
+if ! grep -qw "jmr_no_sd" /proc/cmdline; then
+    j=0
+    while [ "$j" -lt 25 ]; do
+        [ -b /dev/mmcblk1p1 ] && break
+        j=$((j + 1))
+        usleep 200000 2>/dev/null || sleep 1
+    done
+    if [ -b /dev/mmcblk1p1 ]; then
+        if mount -t ext4 -o rw,noatime /dev/mmcblk1p1 /newroot 2>/dev/kmsg; then
+            if [ -x /newroot/sbin/init ]; then
+                echo "JMR540 switch_root to /dev/mmcblk1p1" > /dev/kmsg 2>/dev/null
+                mkdir -p /newroot/proc /newroot/sys /newroot/dev
+                mount --move /proc /newroot/proc
+                mount --move /sys /newroot/sys
+                mount --move /dev /newroot/dev
+                exec switch_root /newroot /sbin/init
+            fi
+            umount /newroot 2>/dev/null || true
+        fi
+    fi
+fi
+
+# Rescue shell fallback if microSD is absent or unmountable
+echo "JMR540 microSD missing, starting rescue shell" > /dev/kmsg 2>/dev/null
+led_set power_red 1
+led_set power_blue 0
+
+while true; do
+    nc -lk -p 2323 -e /bin/sh 2>/dev/null
+    sleep 1
+done &
+
+if [ -c /dev/ttyGS0 ]; then
+    while true; do
+        setsid cttyhack /bin/sh </dev/ttyGS0 >/dev/ttyGS0 2>&1
+        sleep 1
+    done &
+fi
+
+if [ -c /dev/ttyMSM0 ]; then
+    setsid cttyhack /bin/sh </dev/ttyMSM0 >/dev/ttyMSM0 2>&1 &
+fi
+
+while true; do
+    sleep 60
+done

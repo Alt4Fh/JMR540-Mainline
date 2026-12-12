@@ -1,0 +1,15 @@
+#!/bin/sh
+if ip link show usb0 >/dev/null 2>&1; then
+    ip addr show dev usb0 | grep -q 192.168.7.1 || ip addr add 192.168.7.1/24 dev usb0 2>/dev/null
+    ip link set usb0 up 2>/dev/null
+fi
+if ! iptables -S INPUT 2>/dev/null | grep -q "dport 22 -j DROP"; then
+    iptables -A INPUT -i lo -j ACCEPT
+    iptables -A INPUT -i usb0 -p tcp --dport 22 -j ACCEPT
+    iptables -A INPUT -i usb0 -p tcp --dport 21 -j ACCEPT
+    iptables -A INPUT -i usb0 -p tcp --dport 30000:30100 -j ACCEPT
+    iptables -A INPUT -p tcp --dport 22 -j DROP
+    iptables -A INPUT -p tcp --dport 21 -j DROP
+    iptables -A INPUT -p tcp --dport 30000:30100 -j DROP
+    iptables -A INPUT -i wwan0 -p tcp --dport 80 -j DROP
+fi

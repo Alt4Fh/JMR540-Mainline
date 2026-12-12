@@ -1,0 +1,14 @@
+# Wi-Fi startup mode for OpenRC jmr-wifi service:
+#   repeater : connect STA_SSID + start AP_SSID on ap0 (fallback to standalone AP on STA failure)
+#   sta      : connect STA_SSID on wlan0 only
+#   ap       : start standalone AP_SSID on wlan0
+#   off      : do not auto-start Wi-Fi
+WIFI_MODE='repeater'
+
+STA_SSID='MyUpstreamWiFi'
+STA_PASS='changeme_sta_password'
+
+AP_SSID='JMR540-Extender'
+AP_PASS='12345678'
+AP_CHAN='1'
+AP_CIDR='192.168.10.1/24'

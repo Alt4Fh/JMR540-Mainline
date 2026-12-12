@@ -1,0 +1,6 @@
+# Add one domain per line to exclude from /etc/dnsmasq.adblock.conf
+# After editing, run: /usr/sbin/jmr-adblock-update
+google.com
+youtube.com
+whatsapp.com
+whatsapp.net

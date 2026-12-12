@@ -1,0 +1,11 @@
+#!/bin/sh
+PIDFILE="/run/lte-wds.pid"
+ip route del default dev wwan0 metric 200 2>/dev/null || true
+sed -i '/# lte-up$/d' /etc/resolv.conf 2>/dev/null || true
+if [ -f "$PIDFILE" ]; then
+    kill "$(cat "$PIDFILE")" 2>/dev/null || true
+    rm -f "$PIDFILE"
+fi
+ip addr flush dev wwan0 2>/dev/null || true
+ip link set wwan0 down 2>/dev/null || true
+echo "LTE down"

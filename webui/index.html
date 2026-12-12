@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>JMR540 Control</title>
+<style>
+:root{--bg:#0f1419;--card:#171e26;--line:#26313d;--txt:#e6edf3;--mut:#8b9bb0;--acc:#3b82f6;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--txt);padding:12px}
+.wrap{max-width:860px;margin:0 auto}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:12px}
+h1{font-size:16px;margin:0;letter-spacing:.3px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chip{font-size:12px;background:#0b1015;border:1px solid var(--line);border-radius:99px;padding:3px 9px;color:var(--mut)}
+.chip b{color:var(--txt);font-weight:600}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tab{flex:1;text-align:center;padding:9px;background:var(--card);border:1px solid var(--line);border-radius:8px;color:var(--mut);cursor:pointer;font-weight:600}
+.tab.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.panel{display:none}
+.panel.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+.card h2{font-size:14px;margin:0 0 10px;color:#cbd5e1;display:flex;justify-content:space-between;align-items:center}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px}
+.kvi{background:#0b1015;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.kvi span{display:block;font-size:11px;color:var(--mut)}
+.kvi strong{font-size:13px;word-break:break-word}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--mut)}
+.ok{background:var(--ok)}.warn{background:var(--warn)}.bad{background:var(--bad)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+label{display:block;font-size:12px;color:var(--mut);margin-bottom:4px}
+input,select{width:100%;padding:8px 10px;background:#0b1015;border:1px solid var(--line);border-radius:7px;color:var(--txt);font-size:13px}
+input:focus,select:focus{outline:none;border-color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+button{padding:7px 12px;border-radius:7px;border:1px solid var(--line);background:#202a35;color:var(--txt);cursor:pointer;font-size:13px;font-weight:500}
+button:hover{border-color:#475569}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button.dan{background:#3a181c;border-color:#7f1d1d;color:#fca5a5}
+button.sm{padding:4px 8px;font-size:12px}
+button:disabled{opacity:.5;cursor:wait}
+table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px}
+th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line)}
+th{color:var(--mut);font-weight:600}
+tr.pick:hover{background:#202a35;cursor:pointer}
+pre{background:#0b1015;border:1px solid var(--line);border-radius:7px;padding:8px;font-size:11.5px;max-height:140px;overflow:auto;color:#94a3b8;margin:8px 0 0;white-space:pre-wrap}
+#toast{position:fixed;bottom:14px;right:14px;max-width:340px;padding:10px 14px;border-radius:8px;background:#1e293b;border:1px solid var(--acc);color:#fff;font-size:13px;display:none;z-index:9}
+.pw{position:relative}.pw button{position:absolute;right:4px;top:4px;padding:4px 7px;font-size:11px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>JMR540 <span id="h_host" style="color:var(--mut);font-weight:400"></span></h1>
+  <div class="chips">
+    <span class="chip">RAM <b id="c_ram">-</b></span>
+    <span class="chip">Batt <b id="c_batt">-</b></span>
+    <span class="chip">Up <b id="c_up">-</b></span>
+    <button class="sm" onclick="loadStatus()">Refresh</button>
+  </div>
+</header>
+
+<div class="tabs">
+  <div class="tab on" onclick="tab('wifi',this)">Wi-Fi</div>
+  <div class="tab" onclick="tab('lte',this)">LTE Modem</div>
+  <div class="tab" onclick="tab('bt',this)">Bluetooth & Audio</div>
+</div>
+
+<!-- WIFI -->
+<section id="p_wifi" class="panel on">
+  <div class="card">
+    <h2>Status <span id="w_mode_tag" class="chip"></span></h2>
+    <div class="kv">
+      <div class="kvi"><span>STA (Upstream)</span><strong id="w_sta">-</strong></div>
+      <div class="kvi"><span>STA IP / Signal</span><strong id="w_sta_ip">-</strong></div>
+      <div class="kvi"><span>Hotspot AP</span><strong id="w_ap">-</strong></div>
+      <div class="kvi"><span>AP IP / Channel</span><strong id="w_ap_ip">-</strong></div>
+    </div>
+    <div id="w_cli_box" style="margin-top:10px"></div>
+  </div>
+
+  <div class="card">
+    <h2>Configuration</h2>
+    <div class="grid">
+      <div><label>Mode</label>
+        <select id="wf_mode">
+          <option value="repeater">Repeater (STA + AP)</option>
+          <option value="sta">STA Only (Client)</option>
+          <option value="ap">AP Only (Hotspot)</option>
+          <option value="off">Off</option>
+        </select>
+      </div>
+      <div><label>Upstream STA SSID</label><input id="wf_sta_ssid"></div>
+      <div><label>Upstream STA Password</label><div class="pw"><input id="wf_sta_pass" type="password"><button type="button" onclick="tog('wf_sta_pass')">Show</button></div></div>
+      <div><label>Hotspot AP SSID</label><input id="wf_ap_ssid"></div>
+      <div><label>Hotspot AP Password (min 8)</label><div class="pw"><input id="wf_ap_pass" type="password"><button type="button" onclick="tog('wf_ap_pass')">Show</button></div></div>
+      <div><label>AP Channel (1-13, AP mode)</label><input id="wf_ap_chan" type="number" min="1" max="13"></div>
+      <div><label>AP Subnet CIDR</label><input id="wf_ap_cidr"></div>
+    </div>
+    <div class="row">
+      <button class="pri" onclick="saveWifi(1)">Save &amp; Apply</button>
+      <button onclick="saveWifi(0)">Save Only</button>
+      <button onclick="actWifi('restart')">Restart Wi-Fi</button>
+      <button class="dan" onclick="actWifi('stop')">Stop Wi-Fi</button>
+      <button onclick="scanWifi()">Scan Nearby Wi-Fi</button>
+    </div>
+    <div id="w_scan_box"></div>
+    <pre id="w_log" style="display:none"></pre>
+  </div>
+</section>
+
+<!-- LTE -->
+<section id="p_lte" class="panel">
+  <div class="card">
+    <h2>Cellular Status</h2>
+    <div class="kv">
+      <div class="kvi"><span>Modem (remoteproc0)</span><strong id="l_mod">-</strong></div>
+      <div class="kvi"><span>SIM Card</span><strong id="l_sim">-</strong></div>
+      <div class="kvi"><span>Registration / RAT</span><strong id="l_reg">-</strong></div>
+      <div class="kvi"><span>Signal (RSSI / RSRP / SNR)</span><strong id="l_sig">-</strong></div>
+      <div class="kvi"><span>Data (wwan0)</span><strong id="l_ip">-</strong></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>APN &amp; Controls</h2>
+    <div class="grid">
+      <div><label>APN ('auto' for SIM auto-detect, e.g. jionet, airtelgprs.com, www)</label><input id="lf_apn" placeholder="auto"></div>
+    </div>
+    <div class="row">
+      <button class="pri" onclick="saveLte()">Save APN</button>
+      <button class="pri" onclick="actLte('up')">Connect LTE</button>
+      <button class="dan" onclick="actLte('down')">Disconnect LTE</button>
+      <button onclick="actLte('sim_on')">Power On SIM</button>
+      <button onclick="actLte('modem_start')">Start Modem</button>
+      <button class="dan" onclick="actLte('modem_stop')">Stop Modem</button>
+    </div>
+    <pre id="l_log" style="display:none"></pre>
+  </div>
+</section>
+
+<!-- BLUETOOTH -->
+<section id="p_bt" class="panel">
+  <div class="card">
+    <h2>Adapter &amp; Audio Output</h2>
+    <div class="kv">
+      <div class="kvi"><span>Controller</span><strong id="b_ctrl">-</strong></div>
+      <div class="kvi"><span>State</span><strong id="b_state">-</strong></div>
+      <div class="kvi"><span>BlueALSA Sink</span><strong id="b_pcm">-</strong></div>
+      <div class="kvi"><span>Now Playing</span><strong id="b_play">-</strong></div>
+    </div>
+    <div class="row">
+      <button onclick="ctrlBt(btPowered?'power_off':'power_on')" id="b_pwr_btn" class="pri">Turn On Bluetooth</button>
+      <button onclick="ctrlBt(btDisc?'disc_off':'disc_on')" id="b_disc_btn">Discoverable</button>
+      <button class="pri" onclick="scanBt('bredr')" id="b_sc1">Scan Audio (BR/EDR)</button>
+      <button onclick="scanBt('auto')" id="b_sc2">Scan All (Auto)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Audio Player (/data)</h2>
+    <div class="row" style="margin-top:0">
+      <select id="ba_file" style="flex:1;min-width:180px"></select>
+      <button class="pri" onclick="audioAct('play')">Play</button>
+      <button class="dan" onclick="audioAct('stop')">Stop</button>
+    </div>
+    <div class="row">
+      <span style="font-size:12px;color:var(--mut)">Volume <b id="ba_vol_txt">-</b>/127</span>
+      <input id="ba_vol" type="range" min="0" max="127" value="127" style="flex:1;max-width:260px" onchange="setVol(this.value)">
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Bluetooth Devices</h2>
+    <div id="b_devs">Loading...</div>
+  </div>
+</section>
+</div>
+<div id="toast"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+let btPowered=false, btDisc=false, busy=false;
+
+function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function toast(m,err){
+  const t=$('toast'); t.textContent=m;
+  t.style.borderColor=err?'var(--bad)':'var(--acc)';
+  t.style.display='block';
+  clearTimeout(toast.t); toast.t=setTimeout(()=>t.style.display='none',4000);
+}
+function tog(id){const i=$(id);i.type=i.type==='password'?'text':'password'}
+function tab(name,el){
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));
+  document.querySelectorAll('.panel').forEach(x=>x.classList.remove('on'));
+  el.classList.add('on'); $('p_'+name).classList.add('on');
+}
+function fmtUp(s){s=+s||0;const h=Math.floor(s/3600),m=Math.floor((s%3600)/60);return h?h+'h '+m+'m':m+'m '+(s%60)+'s'}
+async function api(op,data){
+  const opt=data?{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(data)}:{};
+  const r=await fetch('/cgi-bin/api.sh?op='+encodeURIComponent(op),opt);
+  return r.json();
+}
+function fillForm(id,val){const e=$(id);if(document.activeElement!==e)e.value=val||''}
+
+async function loadStatus(){
+  try{
+    const d=await api('status');
+    if(!d.ok){toast(d.error||'Error',1);return}
+    const S=d.sys, W=d.wifi, L=d.lte, B=d.bt;
+    $('h_host').textContent='('+S.host+')';
+    $('c_ram').textContent=S.mem_used+'/'+S.mem_tot+' MB ('+S.mem_avail+' free)';
+    $('c_batt').textContent=(S.batt.pct!==''?S.batt.pct+'% ':'')+(S.batt.vbat||'-')+' '+S.batt.state;
+    $('c_up').textContent=fmtUp(S.uptime);
+
+    // Wi-Fi
+    $('w_mode_tag').textContent='Config: '+W.cfg_mode;
+    const staOk=W.sta_state==='COMPLETED';
+    $('w_sta').innerHTML=`<span class="dot ${staOk?'ok':'warn'}"></span>${esc(W.sta_ssid||'Disconnected')} (${esc(W.sta_state||'down')})`;
+    $('w_sta_ip').textContent=(W.sta_ip||'-')+(W.sta_sig?' | '+W.sta_sig:'')+(W.sta_freq?' @ '+W.sta_freq+'MHz':'');
+    $('w_ap').innerHTML=`<span class="dot ${W.ap_if?'ok':'bad'}"></span>${esc(W.ap_ssid||'Inactive')} ${W.ap_if?'('+esc(W.ap_if)+')':''}`;
+    $('w_ap_ip').textContent=(W.ap_ip||'-')+(W.ap_chan?' | Ch '+W.ap_chan:'');
+    fillForm('wf_mode',W.cfg_mode);
+    fillForm('wf_sta_ssid',W.cfg_sta_ssid); fillForm('wf_sta_pass',W.cfg_sta_pass);
+    fillForm('wf_ap_ssid',W.cfg_ap_ssid); fillForm('wf_ap_pass',W.cfg_ap_pass);
+    fillForm('wf_ap_chan',W.cfg_ap_chan); fillForm('wf_ap_cidr',W.cfg_ap_cidr);
+    if(W.clients&&W.clients.length){
+      $('w_cli_box').innerHTML='<b>Connected AP Clients ('+W.clients.length+')</b><table><tr><th>Name</th><th>IP</th><th>MAC</th></tr>'+
+        W.clients.map(c=>`<tr><td>${esc(c.name||'-')}</td><td>${esc(c.ip||'-')}</td><td>${esc(c.mac)}</td></tr>`).join('')+'</table>';
+    }else $('w_cli_box').innerHTML='<span style="font-size:12px;color:var(--mut)">No AP clients connected</span>';
+    if(W.log){$('w_log').style.display='block';$('w_log').textContent=W.log}
+
+    // LTE
+    $('l_mod').innerHTML=`<span class="dot ${L.modem==='running'?'ok':'bad'}"></span>${esc(L.modem)}`;
+    $('l_sim').innerHTML=`<span class="dot ${L.sim==='present'?'ok':'warn'}"></span>${esc(L.sim||'-')}`;
+    $('l_reg').textContent=(L.reg||'-')+(L.ps?' / '+L.ps:'')+(L.plmn?' ['+L.plmn+']':'')+(L.rat?' '+L.rat:'');
+    $('l_sig').textContent=[L.rssi,L.rsrp,L.snr].filter(Boolean).join(' / ')||'-';
+    $('l_ip').innerHTML=`<span class="dot ${L.wwan_ip?'ok':''}"></span>${esc(L.wwan_ip||'Disconnected')}${L.wds_up?' (WDS active)':''}`;
+    fillForm('lf_apn',L.cfg_apn);
+    if(L.log){$('l_log').style.display='block';$('l_log').textContent=L.log}
+
+    // BT
+    btPowered=(B.powered==='yes'); btDisc=(B.discoverable==='yes');
+    $('b_ctrl').textContent=(B.name||'hci0')+' ('+(B.addr||'-')+')';
+    $('b_state').innerHTML=`<span class="dot ${btPowered?'ok':'bad'}"></span>Power:${esc(B.powered)} Pair:${esc(B.pairable)} Disc:${esc(B.discoverable)} ${B.ba_svc?'| BlueALSA OK':'| No BlueALSA'}`;
+    const pbtn=$('b_pwr_btn');
+    pbtn.textContent=btPowered?'Turn Off Bluetooth':'Turn On Bluetooth';
+    pbtn.className=btPowered?'dan':'pri';
+    $('b_disc_btn').disabled=!btPowered;
+    $('b_sc1').disabled=!btPowered;
+    $('b_sc2').disabled=!btPowered;
+    $('b_disc_btn').textContent=btDisc?'Discoverable: On':'Discoverable: Off';
+    $('b_pcm').textContent=B.pcm?(B.codec||'SBC')+' | Running:'+B.running:'No active A2DP PCM';
+    $('b_play').textContent=B.playing||'Idle';
+    if(B.vol!==''&&document.activeElement!==$('ba_vol')){$('ba_vol').value=B.vol;$('ba_vol_txt').textContent=B.vol}
+    else if(B.vol==='')$('ba_vol_txt').textContent='-';
+    const sel=$('ba_file'), prev=sel.value;
+    sel.innerHTML=(B.tracks&&B.tracks.length)?B.tracks.map(f=>`<option value="${esc(f)}">${esc(f)}</option>`).join(''):'<option value="">No .mp3/.wav in /data</option>';
+    if(prev&&[...sel.options].some(o=>o.value===prev))sel.value=prev;
+
+    if(!B.devices||!B.devices.length){
+      $('b_devs').innerHTML='<span style="color:var(--mut)">No devices cached. Click Scan Audio (BR/EDR).</span>';
+    }else{
+      $('b_devs').innerHTML='<table><tr><th>Device</th><th>State</th><th>Actions</th></tr>'+B.devices.map(dv=>{
+        const flags=[dv.paired==='yes'?'Paired':'',dv.bonded==='yes'?'Bonded':'',dv.connected==='yes'?'Connected':''].filter(Boolean).join(', ')||'Discovered';
+        const dot=dv.connected==='yes'?'ok':(dv.bonded==='yes'?'warn':'');
+        return `<tr><td><b>${esc(dv.name||dv.mac)}</b><br><span style="font-size:11px;color:var(--mut)">${esc(dv.mac)} ${dv.a2dp?'[Audio]':''}</span></td>
+          <td><span class="dot ${dot}"></span>${flags}</td>
+          <td class="row" style="margin:0">
+            ${dv.paired!=='yes'?`<button class="sm" onclick="devBt('${esc(dv.mac)}','pair')">Pair</button>`:''}
+            ${dv.connected!=='yes'?`<button class="sm pri" onclick="devBt('${esc(dv.mac)}','connect')">Connect</button>`:`<button class="sm" onclick="devBt('${esc(dv.mac)}','disconnect')">Disconnect</button>`}
+            <button class="sm dan" onclick="devBt('${esc(dv.mac)}','remove')">Remove</button>
+          </td></tr>`;
+      }).join('')+'</table>';
+    }
+  }catch(e){toast('Status error: '+e.message,1)}
+}
+
+async function runAction(op,data,afterDelay){
+  toast('Working...');
+  const r=await api(op,data);
+  if(!r.ok){toast(r.error||'Action failed',1);return}
+  toast(r.msg||'Done');
+  setTimeout(loadStatus,afterDelay||600);
+}
+function saveWifi(apply){
+  runAction('wifi_save',{
+    mode:$('wf_mode').value, sta_ssid:$('wf_sta_ssid').value, sta_pass:$('wf_sta_pass').value,
+    ap_ssid:$('wf_ap_ssid').value, ap_pass:$('wf_ap_pass').value,
+    ap_chan:$('wf_ap_chan').value, ap_cidr:$('wf_ap_cidr').value, apply:apply
+  }, apply?4000:500);
+}
+function actWifi(a){runAction('wifi_act',{act:a},3500)}
+async function scanWifi(){
+  $('w_scan_box').innerHTML='<div style="margin-top:8px;color:var(--mut)">Scanning...</div>';
+  const r=await api('wifi_scan');
+  if(!r.ok){$('w_scan_box').innerHTML='';toast(r.error||'Scan failed',1);return}
+  const nets=(r.nets||[]).sort((a,b)=>b.sig-a.sig);
+  if(!nets.length){$('w_scan_box').innerHTML='<div style="margin-top:8px;color:var(--mut)">No networks found.</div>';return}
+  $('w_scan_box').innerHTML='<table><tr><th>SSID (click to select)</th><th>Signal</th><th>Ch</th><th>Sec</th></tr>'+
+    nets.map(n=>`<tr class="pick" data-s="${esc(n.ssid)}" onclick="$('wf_sta_ssid').value=this.dataset.s;toast('Selected '+this.dataset.s)">
+      <td><b>${esc(n.ssid)}</b></td><td>${n.sig} dBm</td><td>${n.chan}</td><td>${esc(n.sec)}</td></tr>`).join('')+'</table>';
+}
+function saveLte(){runAction('lte_save',{apn:$('lf_apn').value},400)}
+function actLte(a){runAction('lte_act',{act:a},a==='down'||a==='modem_stop'?800:3500)}
+function ctrlBt(a){runAction('bt_ctrl',{act:a},a==='power_on'?1500:600)}
+function scanBt(t){toast('Scanning Bluetooth 5s...');runAction('bt_scan',{transport:t},500)}
+function devBt(m,a){runAction('bt_dev',{mac:m,act:a},800)}
+function audioAct(a){runAction('audio_act',{act:a,file:$('ba_file').value},1000)}
+function setVol(v){$('ba_vol_txt').textContent=v;runAction('audio_act',{act:'vol',val:v},300)}
+
+loadStatus();
+</script>
+</body>
+</html>

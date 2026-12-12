@@ -1,0 +1,2 @@
+# Set LTE_APN="www" (or "jionet", etc.) to override automatic SIM carrier detection
+LTE_APN="auto"

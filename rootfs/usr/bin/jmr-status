@@ -1,0 +1,188 @@
+#!/bin/sh
+# JMR540 battery, charger, and storage status check
+
+SHOW_ALL=0
+[ "${1:-}" = "--all" ] || [ "${1:-}" = "-a" ] && SHOW_ALL=1
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+    echo "Usage: $(basename "$0") [-a|--all]"
+    echo "  Shows battery/charger telemetry and mounted/SD/swap/NAND storage status."
+    exit 0
+fi
+
+read_file() {
+    cat "$1" 2>/dev/null | tr -d '\r\n'
+}
+
+print_battery() {
+    echo "=== Battery & Charger ==="
+    for ps in /sys/class/power_supply/*; do
+        [ -e "$ps" ] || continue
+        name="$(basename "$ps")"
+        ptype="$(read_file "$ps/type")"
+        pres="$(read_file "$ps/present")"
+        stat="$(read_file "$ps/status")"
+        cap="$(read_file "$ps/capacity")"
+        volt="$(read_file "$ps/voltage_now")"
+        curr="$(read_file "$ps/current_now")"
+        temp="$(read_file "$ps/temp")"
+
+        if [ -n "$cap" ] || [ -n "$volt" ] || [ "$pres" = "1" ]; then
+            v_str=""
+            c_str=""
+            t_str=""
+            [ -n "$volt" ] && v_str="$(awk "BEGIN{printf \"%.3fV\", $volt/1000000}")"
+            [ -n "$curr" ] && c_str="$(awk "BEGIN{printf \"%.0fmA\", $curr/1000}")"
+            [ -n "$temp" ] && t_str="$(awk "BEGIN{printf \"%.1fC\", $temp/10}")"
+            printf "  %-12s type=%s status=%s cap=%s%% %s %s %s\n" \
+                "$name" "${ptype:-?}" "${stat:-unknown}" "${cap:-?}" "$v_str" "$c_str" "$t_str"
+        fi
+    done
+
+    # PM8019 VADC (IIO) battery voltage (uV), VSYS (uV), and PMIC die temperature (mC)
+    for iio in /sys/bus/iio/devices/iio:device*; do
+        [ -d "$iio" ] || continue
+        vsys_uv="$(read_file "$iio/in_voltage7_input")"
+        raw6="$(read_file "$iio/in_voltage6_raw")"
+        raw7="$(read_file "$iio/in_voltage7_raw")"
+        raw14="$(read_file "$iio/in_voltage14_raw")"
+        die_mc="$(read_file "$iio/in_temp8_input")"
+        if [ -n "$vsys_uv" ]; then
+            awk -v vs="$vsys_uv" -v r6="${raw6:-0}" -v r7="${raw7:-0}" -v r14="${raw14:-0}" -v dt="${die_mc:-0}" 'BEGIN {
+                vb_uv = vs;
+                if (r6 > r14 && r7 > r14) {
+                    vb_uv = vs * (r6 - r14) / (r7 - r14);
+                }
+                vb_mv = vb_uv / 1000.0;
+                vs_mv = vs / 1000.0;
+                if (vb_mv <= 3300) pct = 0;
+                else if (vb_mv >= 4200) pct = 100;
+                else pct = int((vb_mv - 3300) * 100 / 900);
+                printf "  pm8019_vadc: VBAT=%.3fV (~%d%% est.) | VSYS=%.3fV", vb_mv / 1000.0, pct, vs_mv / 1000.0;
+                if (dt != 0) printf " | DieTemp=%.1fC", dt / 1000.0;
+                printf "\n";
+            }'
+        fi
+    done
+
+    # SMB358 charger IC on I2C bus 0 addr 0x57
+    if [ -e /dev/i2c-0 ] && command -v i2cget >/dev/null 2>&1; then
+        irq_e="$(i2cget -f -y 0 0x57 0x39 2>/dev/null || true)"
+        stat_c="$(i2cget -f -y 0 0x57 0x3d 2>/dev/null || true)"
+        if [ -n "$irq_e" ] && [ -n "$stat_c" ]; then
+            ie=$((irq_e))
+            sc=$((stat_c))
+            if [ $((ie & 0x01)) -eq 0 ]; then
+                usb_in="Online (USB 5V)"
+                on_usb=1
+            else
+                usb_in="Unplugged (Battery)"
+                on_usb=0
+            fi
+
+            chg_mode=$(( (sc & 0x06) >> 1 ))
+            case "$chg_mode" in
+                0)
+                    if [ "$on_usb" -eq 0 ]; then
+                        chg_str="Discharging"
+                    else
+                        chg_str="Not charging"
+                    fi
+                    ;;
+                1) chg_str="Pre-charging" ;;
+                2) chg_str="Fast-charging" ;;
+                3) chg_str="Taper charging" ;;
+            esac
+            [ $((sc & 0x20)) -ne 0 ] && chg_str="$chg_str, Terminated/Full"
+            [ $((sc & 0x40)) -ne 0 ] && chg_str="$chg_str, Error"
+            [ $((sc & 0x08)) -ne 0 ] && chg_str="$chg_str, Hold-off"
+            chg_en="disabled"
+            [ $((sc & 0x01)) -ne 0 ] && chg_en="enabled"
+
+            echo "  smb358@0x57: Power=$usb_in | State=$chg_str (chg=$chg_en, reg39=$irq_e reg3d=$stat_c)"
+        fi
+    fi
+}
+
+print_storage() {
+    echo ""
+    echo "=== Filesystems ==="
+    df -hT / /data /tmp /run 2>/dev/null | awk 'NR==1 || !seen[$7]++'
+
+    echo ""
+    echo "=== microSD Card & Partitions ==="
+    if [ -d /sys/block/mmcblk1 ]; then
+        card_name="$(read_file /sys/class/mmc_host/mmc1/mmc1:*/name)"
+        sectors="$(read_file /sys/block/mmcblk1/size)"
+        size_gb="$(awk "BEGIN{printf \"%.2f GB\", ($sectors * 512) / (1024*1024*1024)}")"
+        echo "  /dev/mmcblk1 (${card_name:-SD}): $size_gb"
+        for p in /sys/block/mmcblk1/mmcblk1p*; do
+            [ -d "$p" ] || continue
+            pname="$(basename "$p")"
+            psec="$(read_file "$p/size")"
+            psz="$(awk "BEGIN{mb=($psec*512)/(1024*1024); if(mb>=1024) printf \"%.2f GB\", mb/1024; else printf \"%.0f MB\", mb}")"
+            mnt="$(awk -v dev="/dev/$pname" '$1==dev {print $2; exit}' /proc/mounts)"
+            [ -z "$mnt" ] && grep -q "/dev/$pname" /proc/swaps 2>/dev/null && mnt="[SWAP]"
+            printf "    /dev/%-10s %8s  %s\n" "$pname" "$psz" "${mnt:-unmounted}"
+        done
+    else
+        echo "  No microSD card (/dev/mmcblk1) detected"
+    fi
+
+    echo ""
+    echo "=== Swap ==="
+    if grep -q "^/" /proc/swaps 2>/dev/null; then
+        awk '/^\// {
+            tot=$3/1024; used=$4/1024; free=tot-used;
+            printf "  %-16s Size: %.0f MB  Used: %.1f MB  Free: %.1f MB\n", $1, tot, used, free
+        }' /proc/swaps
+    else
+        echo "  No active swap"
+    fi
+
+    echo ""
+    echo "=== NAND Flash (MTD) ==="
+    if [ -r /proc/mtd ]; then
+        awk -F': *| +' '
+        function hex2dec(h,    i, c, v, k) {
+            v = 0
+            h = tolower(h)
+            for (i = 1; i <= length(h); i++) {
+                c = substr(h, i, 1)
+                k = index("0123456789abcdef", c) - 1
+                if (k >= 0) v = v * 16 + k
+            }
+            return v
+        }
+        NR>1 {
+            cnt++;
+            split($0, f, /[ \t]+/);
+            dev=f[1]; sub(/:$/, "", dev);
+            sz=hex2dec(f[2]);
+            tot+=sz;
+            name=$0; sub(/^[^"]*"/, "", name); sub(/".*$/, "", name);
+            if (all==1) printf "  %-6s %7.2f MiB  %s\n", dev, sz/(1024*1024), name
+        }
+        END {
+            printf "  Total: %d partitions, %.0f MiB NAND\n", cnt, tot/(1024*1024)
+        }' all="$SHOW_ALL" /proc/mtd
+    fi
+}
+
+print_thermals_rtc() {
+    echo ""
+    echo "=== Thermals & RTC ==="
+    for z in /sys/class/thermal/thermal_zone*; do
+        [ -d "$z" ] || continue
+        ztype="$(read_file "$z/type")"
+        ztemp="$(read_file "$z/temp")"
+        [ -n "$ztemp" ] && printf "  %-16s %s\n" "${ztype:-$(basename "$z")}:" "$(awk "BEGIN{printf \"%.1fC\", $ztemp/1000}")"
+    done
+    if [ -e /dev/rtc0 ]; then
+        rtc_val="$(hwclock -r 2>/dev/null || read_file /sys/class/rtc/rtc0/date)"
+        echo "  rtc0:            ${rtc_val:-present}"
+    fi
+}
+
+print_battery
+print_thermals_rtc
+print_storage

@@ -1,0 +1,55 @@
+#!/bin/sh
+set -e
+APN="${1:-www}"
+DEV="qrtr://3"
+PIDFILE="/run/lte-wds.pid"
+
+if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+    echo "LTE already running (pid $(cat "$PIDFILE"))"
+    exit 0
+fi
+
+for m in qcom_q6v5_mss qcom_sysmon qrtr_smd rpmsg_wwan_ctrl qcom_bam_dmux; do
+    modprobe "$m" 2>/dev/null || true
+done
+if [ -e /sys/class/remoteproc/remoteproc0/state ] && [ "$(cat /sys/class/remoteproc/remoteproc0/state)" = "offline" ]; then
+    echo start > /sys/class/remoteproc/remoteproc0/state
+    sleep 5
+fi
+
+pgrep -x qmi-proxy >/dev/null 2>&1 || (/usr/libexec/qmi-proxy --no-exit </dev/null >/dev/null 2>&1 &)
+sleep 0.5
+
+qmicli -d "$DEV" -p --dpm-open-port="ctrl-ep-type=embedded,ctrl-ep-iface-number=0,ctrl-port-name=DATA5_CNTL,sw-data-ep-type=bam-dmux,sw-data-ep-iface-number=0,sw-data-port-name=rmnet0" >/dev/null 2>&1 || true
+
+CID="$(qmicli -d "$DEV" -p --wds-bind-mux-data-port="mux-id=0,ep-type=bam-dmux,ep-iface-number=0" --client-no-release-cid | sed -n "s/.*CID: '\([0-9]*\)'.*/\1/p")"
+[ -n "$CID" ] || { echo "Failed to bind WDS mux port"; exit 1; }
+
+qmicli -d "$DEV" -p --client-cid="$CID" --wds-start-network="apn=$APN,ip-type=ipv4" --wds-follow-network </dev/null >/var/log/lte-wds.log 2>&1 &
+echo $! > "$PIDFILE"
+
+i=0
+IP=""
+GW=""
+DNS1=""
+while [ $i -lt 15 ]; do
+    CFG="$(qmicli -d "$DEV" -p --wds-get-current-settings --client-cid="$CID" --client-no-release-cid 2>/dev/null || true)"
+    IP="$(printf '%s\n' "$CFG" | awk '/IPv4 address:/{print $3}')"
+    GW="$(printf '%s\n' "$CFG" | awk '/IPv4 gateway address:/{print $4}')"
+    DNS1="$(printf '%s\n' "$CFG" | awk '/IPv4 primary DNS:/{print $4}')"
+    [ -n "$IP" ] && [ -n "$GW" ] && break
+    sleep 1
+    i=$((i + 1))
+done
+[ -n "$IP" ] || { echo "Timed out waiting for WDS IP"; cat /var/log/lte-wds.log; exit 1; }
+
+ip link set wwan0 up
+ip addr flush dev wwan0
+ip addr add "$IP/30" dev wwan0
+ip route replace default via "$GW" dev wwan0 metric 200
+[ -n "$DNS1" ] && { grep -q "$DNS1" /etc/resolv.conf || sed -i "1i nameserver $DNS1 # lte-up" /etc/resolv.conf; }
+echo 1 > /proc/sys/net/ipv4/ip_forward
+iptables -t nat -C POSTROUTING -o wwan0 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -o wwan0 -j MASQUERADE
+echo "LTE up on wwan0: IP=$IP GW=$GW DNS=$DNS1 APN=$APN"
+iptables -t mangle -C FORWARD -o wwan0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || \
+    iptables -t mangle -A FORWARD -o wwan0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu

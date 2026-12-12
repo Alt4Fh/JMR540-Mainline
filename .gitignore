@@ -1,0 +1,12 @@
+*.img
+*.bin
+*.tar.gz
+*.tar.xz
+*.cpio*
+!kernel/bdwlan_jmr540.bin
+/linux/
+/build/
+.DS_Store
+*.log
+*.tmp
+/rootfs/etc/conf.d/jmr-wifi

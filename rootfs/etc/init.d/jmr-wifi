@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+
+description="JMR540 Wi-Fi STA/AP manager"
+
+depend() {
+    need localmount net
+    after modules dropbear
+}
+
+start() {
+    ebegin "Starting JMR540 Wi-Fi (${WIFI_MODE:-repeater})"
+    if [ "${WIFI_MODE:-repeater}" = "off" ]; then
+        eend 0
+        return 0
+    fi
+    nohup /sbin/jmr-wifi auto >/var/log/jmr-wifi.log 2>&1 </dev/null &
+    eend 0
+}
+
+stop() {
+    ebegin "Stopping JMR540 Wi-Fi"
+    /sbin/jmr-wifi stop >/var/log/jmr-wifi.log 2>&1
+    eend $?
+}

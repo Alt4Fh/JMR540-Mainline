@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+description="Boot JMR540 LTE modem and auto-connect cellular data if SIM is present"
+
+depend() {
+    need localmount
+    after jmr-wifi
+}
+
+start() {
+    ebegin "Starting JMR540 LTE manager"
+    nohup /usr/sbin/jmr-lte-boot >/dev/null 2>&1 </dev/null &
+    eend 0
+}
+
+stop() {
+    ebegin "Stopping JMR540 LTE manager"
+    /usr/sbin/lte-down >/dev/null 2>&1 || true
+    if [ -e /sys/class/remoteproc/remoteproc0/state ] && \
+       [ "$(cat /sys/class/remoteproc/remoteproc0/state 2>/dev/null)" = "running" ]; then
+        echo stop > /sys/class/remoteproc/remoteproc0/state 2>/dev/null || true
+    fi
+    eend 0
+}

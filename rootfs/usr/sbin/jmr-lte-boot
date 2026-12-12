@@ -1,0 +1,89 @@
+#!/bin/sh
+LOG="/var/log/jmr-lte.log"
+[ -f /etc/conf.d/jmr-lte ] && . /etc/conf.d/jmr-lte
+exec >> "$LOG" 2>&1
+echo "[$(date)] jmr-lte-boot starting"
+
+for m in qcom_q6v5_mss qcom_sysmon qrtr_smd rpmsg_wwan_ctrl qcom_bam_dmux; do
+    modprobe "$m" 2>/dev/null || true
+done
+
+if [ -e /sys/class/remoteproc/remoteproc0/state ] && [ "$(cat /sys/class/remoteproc/remoteproc0/state 2>/dev/null)" = "offline" ]; then
+    echo start > /sys/class/remoteproc/remoteproc0/state 2>/dev/null || true
+fi
+
+i=0
+while [ "$i" -lt 25 ]; do
+    [ "$(cat /sys/class/remoteproc/remoteproc0/state 2>/dev/null)" = "running" ] && break
+    sleep 1
+    i=$((i + 1))
+done
+if [ "$(cat /sys/class/remoteproc/remoteproc0/state 2>/dev/null)" != "running" ]; then
+    echo "remoteproc0 failed to reach running"
+    exit 1
+fi
+
+pgrep -x qmi-proxy >/dev/null 2>&1 || (/usr/libexec/qmi-proxy --no-exit </dev/null >/dev/null 2>&1 &)
+sleep 1
+
+CARD=""
+i=0
+powered=""
+absent_cnt=0
+while [ "$i" -lt 15 ]; do
+    CARD="$(qmicli -d qrtr://3 -p --uim-get-card-status 2>/dev/null || true)"
+    if echo "$CARD" | grep -q "Card state: 'present'"; then
+        break
+    elif echo "$CARD" | grep -q "Card state: 'absent'"; then
+        absent_cnt=$((absent_cnt + 1))
+        [ "$absent_cnt" -ge 3 ] && break
+    elif echo "$CARD" | grep -q "Card state: 'error: power-down"; then
+        if [ -z "$powered" ]; then
+            powered=1
+            qmicli -d qrtr://3 -p --uim-sim-power-on=1 >/dev/null 2>&1 || true
+        fi
+    fi
+    sleep 1
+    i=$((i + 1))
+done
+
+CSTATE="$(echo "$CARD" | sed -n "s/.*Card state: '\([^']*\)'.*/\1/p" | head -n 1)"
+echo "UIM Card state: ${CSTATE:-unknown}"
+if [ "$CSTATE" != "present" ]; then
+    echo "No active SIM detected at boot; keeping Wi-Fi STA+AP mode only"
+    exit 0
+fi
+
+echo "SIM detected! Waiting for LTE packet service attachment..."
+i=0
+REG=""
+while [ "$i" -lt 35 ]; do
+    SERV="$(qmicli -d qrtr://3 -p --nas-get-serving-system 2>/dev/null || true)"
+    if echo "$SERV" | grep -q "Registration state: 'registered'" && echo "$SERV" | grep -q "PS: 'attached'"; then
+        REG=1
+        break
+    fi
+    sleep 1
+    i=$((i + 1))
+done
+
+APN="${LTE_APN:-auto}"
+if [ "$APN" = "auto" ] || [ -z "$APN" ]; then
+    HOME="$(qmicli -d qrtr://3 -p --nas-get-home-network 2>/dev/null || true)"
+    MCC="$(echo "$HOME" | sed -n "s/.*MCC: '\([0-9]*\)'.*/\1/p")"
+    MNC="$(echo "$HOME" | sed -n "s/.*MNC: '\([0-9]*\)'.*/\1/p")"
+    case "${MCC}-${MNC}" in
+        404-05|404-5|404-11|404-15|404-20|404-27|404-30|404-43|404-46|404-60|404-84|404-86|404-88|405-66|405-67|405-70|405-750|405-751|405-752|405-753|405-754|405-755|405-756|405-799)
+            APN="www" ;;
+        405-840|405-854|405-855|405-856|405-857|405-858|405-859|405-86*|405-87*)
+            APN="jionet" ;;
+        404-02|404-03|404-10|404-16|404-31|404-40|404-45|404-49|404-70|404-90|404-92|404-93|404-94|404-95|404-96|404-97|404-98|405-5*)
+            APN="airtelgprs.com" ;;
+        *)
+            APN="internet" ;;
+    esac
+    echo "Auto-selected APN '$APN' for home PLMN ${MCC}-${MNC}"
+fi
+
+[ -n "$REG" ] || echo "Not yet attached after 35s; attempting lte-up with APN=$APN"
+/usr/sbin/lte-up "$APN"
