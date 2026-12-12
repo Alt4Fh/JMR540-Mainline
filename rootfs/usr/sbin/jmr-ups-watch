@@ -1,0 +1,95 @@
+#!/bin/sh
+# JMR540 UPS Power-Outage, Battery Threshold, & Host Ping Watchdog
+# Run periodically via cron (e.g. every 2-5 min) or with --test
+
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+CONF="/etc/conf.d/jmr-ups"
+STATE="/tmp/jmr-ups.state"
+LOG="/data/ups_events.log"
+mkdir -p /data
+
+WEBHOOK_URL=""
+LOW_BATT_PCT=25
+WATCH_HOST=""
+NOTIFY_POWER=1
+[ -f "$CONF" ] && . "$CONF"
+
+send_alert() {
+    local msg="$1"
+    local ts
+    ts="$(date '+%Y-%m-%d %H:%M:%S')"
+    echo "[$ts] $msg" >> "$LOG"
+    [ -n "$WEBHOOK_URL" ] || return 0
+    case "$WEBHOOK_URL" in
+        *discord.com/api/webhooks/*|*discordapp.com/api/webhooks/*)
+            esc="$(printf '%s' "$msg" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+            wget -q -T 10 --header="Content-Type: application/json" --post-data="{\"content\":\"[JMR540] $esc\"}" -O /dev/null "$WEBHOOK_URL" >/dev/null 2>&1 || true
+            ;;
+        *hooks.slack.com/*)
+            esc="$(printf '%s' "$msg" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+            wget -q -T 10 --header="Content-Type: application/json" --post-data="{\"text\":\"[JMR540] $esc\"}" -O /dev/null "$WEBHOOK_URL" >/dev/null 2>&1 || true
+            ;;
+        *)
+            wget -q -T 10 --post-data="[JMR540] $msg" -O /dev/null "$WEBHOOK_URL" >/dev/null 2>&1 || true
+            ;;
+    esac
+}
+
+if [ "${1:-}" = "--test" ]; then
+    send_alert "Test alert from JMR540 Home Server ($(hostname))"
+    echo "Test alert logged & sent (if WEBHOOK_URL set)"
+    exit 0
+fi
+
+# Read power + battery
+pwr="unknown"; pct=100; vbat="?"
+if [ -e /dev/i2c-0 ] && command -v i2cget >/dev/null 2>&1; then
+    ie="$(i2cget -f -y 0 0x57 0x39 2>/dev/null || true)"
+    if [ -n "$ie" ]; then
+        [ $(( $((ie)) & 0x01 )) -eq 0 ] && pwr="USB" || pwr="Battery"
+    fi
+fi
+for iio in /sys/bus/iio/devices/iio:device*; do
+    [ -d "$iio" ] || continue
+    vs="$(cat "$iio/in_voltage7_input" 2>/dev/null | tr -d '\r\n')"
+    r6="$(cat "$iio/in_voltage6_raw" 2>/dev/null | tr -d '\r\n')"
+    r7="$(cat "$iio/in_voltage7_raw" 2>/dev/null | tr -d '\r\n')"
+    r14="$(cat "$iio/in_voltage14_raw" 2>/dev/null | tr -d '\r\n')"
+    if [ -n "$vs" ]; then
+        eval "$(awk -v vs="$vs" -v r6="${r6:-0}" -v r7="${r7:-0}" -v r14="${r14:-0}" 'BEGIN{
+            vb = vs; if (r6>r14 && r7>r14) vb = vs*(r6-r14)/(r7-r14);
+            mv = vb/1000.0;
+            if (mv<=3300) p=0; else if (mv>=4200) p=100; else p=int((mv-3300)*100/900);
+            printf "vbat=%.2fV; pct=%d;", mv/1000.0, p;
+        }')"
+        break
+    fi
+done
+
+host_st="skip"
+if [ -n "$WATCH_HOST" ]; then
+    ping -c 2 -W 2 "$WATCH_HOST" >/dev/null 2>&1 && host_st="UP" || host_st="DOWN"
+fi
+
+prev_pwr=""; prev_low="0"; prev_host="skip"
+[ -f "$STATE" ] && . "$STATE"
+
+if [ "${NOTIFY_POWER:-1}" = "1" ] && [ -n "$prev_pwr" ] && [ "$pwr" != "$prev_pwr" ] && [ "$pwr" != "unknown" ]; then
+    if [ "$pwr" = "Battery" ]; then
+        send_alert "Power outage! Switched to Battery ($vbat / ${pct}%)"
+    else
+        send_alert "USB Power restored ($vbat / ${pct}%)"
+    fi
+fi
+
+is_low=0
+[ "$pwr" = "Battery" ] && [ "$pct" -le "${LOW_BATT_PCT:-25}" ] && is_low=1
+if [ "$is_low" -eq 1 ] && [ "$prev_low" != "1" ]; then
+    send_alert "Low battery warning: ${pct}% ($vbat) on Battery"
+fi
+
+if [ "$host_st" != "skip" ] && [ "$prev_host" != "skip" ] && [ "$host_st" != "$prev_host" ]; then
+    send_alert "Watch host $WATCH_HOST changed state: $prev_host -> $host_st"
+fi
+
+printf 'prev_pwr="%s"\nprev_low="%s"\nprev_host="%s"\n' "$pwr" "$is_low" "$host_st" > "$STATE"

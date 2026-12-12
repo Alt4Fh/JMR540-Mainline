@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+name="crond"
+description="BusyBox cron daemon"
+command="/bin/busybox"
+command_args="crond -f -c /etc/crontabs -L /var/log/crond.log"
+command_background="yes"
+pidfile="/run/crond.pid"
+
+depend() {
+    need localmount
+    after bootmisc
+}

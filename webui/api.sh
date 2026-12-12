@@ -47,6 +47,24 @@ get_param() {
     END { printf "%s", val }'
 }
 
+get_param_ml() {
+    printf '%s' "$RAW" | awk -v k="$1" '
+    function h(c, p) { p = index("0123456789ABCDEF", toupper(c)); return p ? p - 1 : 0 }
+    BEGIN { RS="&"; val="" }
+    {
+        eq = index($0, "=")
+        if (eq > 0 && substr($0, 1, eq - 1) == k) {
+            v = substr($0, eq + 1); gsub(/\+/, " ", v); out = ""
+            while (match(v, /%[0-9A-Fa-f][0-9A-Fa-f]/)) {
+                out = out substr(v, 1, RSTART - 1) sprintf("%c", h(substr(v, RSTART + 1, 1)) * 16 + h(substr(v, RSTART + 2, 1)))
+                v = substr(v, RSTART + 3)
+            }
+            out = out v; gsub(/\r/, "", out); val = out
+        }
+    }
+    END { printf "%s", val }'
+}
+
 jstr() {
     printf '%s' "$1" | awk 'BEGIN{ORS=""} {
         if (NR > 1) printf "\\n"
@@ -557,18 +575,218 @@ cmd_led_save() {
     json_ok "LED mode set to '$mode'."
 }
 
+cmd_home_status() {
+    ADBLOCK_EN="1"; DNS_LAN="1"; DNS_LOG="1"
+    [ -f /etc/conf.d/jmr-pihole ] && . /etc/conf.d/jmr-pihole
+    rules="$(wc -l < /etc/dnsmasq.adblock.conf 2>/dev/null || echo 0)"
+    dm_run=0; pgrep -x dnsmasq >/dev/null 2>&1 && dm_run=1
+    cron_run=0
+    [ -f /run/crond.pid ] && kill -0 "$(cat /run/crond.pid 2>/dev/null)" 2>/dev/null && cron_run=1
+
+    # Parse dnsmasq query log stats
+    eval "$(awk '
+    / query\[/{tot++}
+    / config .* is NXDOMAIN$/{blk++; dom[$6]++}
+    END{printf "q_tot=%d; q_blk=%d;", tot+0, blk+0}' /tmp/dnsmasq.log 2>/dev/null || echo "q_tot=0; q_blk=0;")"
+    pct=0
+    [ "${q_tot:-0}" -gt 0 ] && pct=$((q_blk * 100 / q_tot))
+
+    top_blk="$(awk '/ config .* is NXDOMAIN$/{c[$6]++} END{for(d in c) printf "%d\t%s\n", c[d], d}' /tmp/dnsmasq.log 2>/dev/null | sort -rn | head -n 10 | awk 'BEGIN{printf "["} {if(NR>1)printf ","; gsub(/\\/,"\\\\",$2); gsub(/"/,"\\\"",$2); gsub(/\t/," ",$2); printf "{\"d\":\"%s\",\"n\":%d}", $2, $1} END{printf "]"}')"
+    [ -z "$top_blk" ] && top_blk="[]"
+
+    recent_q="$(tail -n 15 /tmp/dnsmasq.log 2>/dev/null | awk '/ (query\[|config .* is NXDOMAIN)/{
+        if (n>0) printf ",";
+        gsub(/\\/,"\\\\",$0); gsub(/"/,"\\\"",$0); gsub(/\t/," ",$0); gsub(/\r/,"",$0);
+        printf "\"%s\"", $0; n++
+    } BEGIN{printf "["} END{printf "]"}')"
+    [ -z "$recent_q" ] && recent_q="[]"
+
+    wl="$(grep -vE '^(#|$)' /etc/jmr-adblock.whitelist 2>/dev/null | awk 'BEGIN{printf "["} {if(NR>1)printf ","; gsub(/\\/,"\\\\",$0); gsub(/"/,"\\\"",$0); gsub(/\t/," ",$0); printf "\"%s\"", $0} END{printf "]"}')"
+    [ -z "$wl" ] && wl="[]"
+    custom="$(cat /etc/dnsmasq.custom.conf 2>/dev/null || true)"
+
+    # WoL saved + discovered neighbors
+    wol_list="$(grep -vE '^(#|$)' /etc/jmr-wol.conf 2>/dev/null | awk -F'|' 'BEGIN{printf "["} NF>=2{
+        if(n>0) printf ","; n++;
+        gsub(/\\/,"\\\\",$1); gsub(/"/,"\\\"",$1); gsub(/\t/," ",$1);
+        printf "{\"name\":\"%s\",\"mac\":\"%s\",\"iface\":\"%s\"}", $1, $2, ($3!=""?$3:"wlan0")
+    } END{printf "]"}')"
+    [ -z "$wol_list" ] && wol_list="[]"
+    neigh="$(ip neigh show 2>/dev/null | awk '$5 ~ /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/ {
+        if(n>0) printf ","; n++;
+        printf "{\"ip\":\"%s\",\"dev\":\"%s\",\"mac\":\"%s\",\"state\":\"%s\"}", $1, $3, $5, $6
+    } BEGIN{printf "["} END{printf "]"}')"
+    [ -z "$neigh" ] && neigh="[]"
+
+    # Cron & UPS config
+    crontabs="$(grep -vE '^(#|$)' /etc/crontabs/root 2>/dev/null | awk 'BEGIN{printf "["} {if(NR>1)printf ","; gsub(/\\/,"\\\\",$0); gsub(/"/,"\\\"",$0); gsub(/\t/," ",$0); gsub(/\r/,"",$0); printf "\"%s\"", $0} END{printf "]"}')"
+    [ -z "$crontabs" ] && crontabs="[]"
+    WEBHOOK_URL=""; LOW_BATT_PCT="25"; WATCH_HOST=""; NOTIFY_POWER="1"
+    [ -f /etc/conf.d/jmr-ups ] && . /etc/conf.d/jmr-ups
+    ups_log="$(tail -n 12 /data/ups_events.log 2>/dev/null || true)"
+
+    emit_json "$(printf '{"ok":true,"dns":{"run":%d,"adblock":%s,"lan":%s,"log":%s,"rules":%d,"tot":%d,"blk":%d,"pct":%d,"top":%s,"recent":%s,"whitelist":%s,"custom":"%s"},"wol":{"saved":%s,"neigh":%s},"cron":{"run":%d,"jobs":%s},"ups":{"url":"%s","low":%s,"host":"%s","pwr":%s,"log":"%s"}}' \
+        "$dm_run" "${ADBLOCK_EN:-1}" "${DNS_LAN:-1}" "${DNS_LOG:-1}" "$rules" "${q_tot:-0}" "${q_blk:-0}" "$pct" \
+        "$top_blk" "$recent_q" "$wl" "$(jstr "$custom")" \
+        "$wol_list" "$neigh" "$cron_run" "$crontabs" \
+        "$(jstr "$WEBHOOK_URL")" "${LOW_BATT_PCT:-25}" "$(jstr "$WATCH_HOST")" "${NOTIFY_POWER:-1}" "$(jstr "$ups_log")")"
+}
+
+cmd_dns_save() {
+    adb="$(get_param adblock)"; lan="$(get_param lan)"; dlog="$(get_param log)"
+    [ "$adb" = "1" ] || adb="0"
+    [ "$lan" = "1" ] || lan="0"
+    [ "$dlog" = "1" ] || dlog="0"
+    printf "ADBLOCK_EN='%s'\nDNS_LAN='%s'\nDNS_LOG='%s'\n" "$adb" "$lan" "$dlog" > /etc/conf.d/jmr-pihole || json_err "Failed to save DNS settings"
+    /sbin/jmr-wifi dns-reload >/dev/null 2>&1 || json_err "dnsmasq reload failed"
+    json_ok "Pi-hole-lite DNS settings applied."
+}
+
+cmd_dns_rule() {
+    act="$(get_param act)"
+    case "$act" in
+        wl_add)
+            dom="$(get_param domain)"
+            printf '%s' "$dom" | grep -Eq '^[A-Za-z0-9._-]{3,128}$' || json_err "Invalid domain"
+            grep -qx "$dom" /etc/jmr-adblock.whitelist 2>/dev/null || echo "$dom" >> /etc/jmr-adblock.whitelist
+            if [ -s /etc/dnsmasq.adblock.conf ]; then
+                grep -vx "local=/$dom/" /etc/dnsmasq.adblock.conf > /tmp/ad.wl.tmp && mv /tmp/ad.wl.tmp /etc/dnsmasq.adblock.conf
+                /sbin/jmr-wifi dns-reload >/dev/null 2>&1 || true
+            fi
+            json_ok "Whitelisted $dom and reloaded dnsmasq."
+            ;;
+        wl_del)
+            dom="$(get_param domain)"
+            printf '%s' "$dom" | grep -Eq '^[A-Za-z0-9._-]{3,128}$' || json_err "Invalid domain"
+            grep -vx "$dom" /etc/jmr-adblock.whitelist > /tmp/wl.tmp 2>/dev/null && mv /tmp/wl.tmp /etc/jmr-adblock.whitelist
+            json_ok "Removed $dom from whitelist."
+            ;;
+        custom_save)
+            body="$(get_param_ml rules)"
+            printf '%s\n' "$body" > /tmp/dm.cust.tmp
+            dnsmasq --test -C /tmp/dm.cust.tmp >/dev/null 2>&1 || { rm -f /tmp/dm.cust.tmp; json_err "Invalid dnsmasq rule syntax"; }
+            mv /tmp/dm.cust.tmp /etc/dnsmasq.custom.conf
+            /sbin/jmr-wifi dns-reload >/dev/null 2>&1 || json_err "Reload failed"
+            json_ok "Custom DNS rules saved & applied."
+            ;;
+        update_lists)
+            ( /usr/sbin/jmr-adblock-update >/var/log/jmr-adblock.log 2>&1 ) </dev/null >/dev/null 2>&1 &
+            json_ok "Adblock list update started in background."
+            ;;
+        clear_log)
+            : > /tmp/dnsmasq.log
+            [ -f /var/run/dnsmasq.pid ] && kill -USR2 "$(cat /var/run/dnsmasq.pid 2>/dev/null)" 2>/dev/null || true
+            json_ok "DNS query log cleared."
+            ;;
+        *) json_err "Unknown DNS action" ;;
+    esac
+}
+
+cmd_wol_act() {
+    act="$(get_param act)"
+    mac="$(get_param mac)"
+    iface="$(get_param iface)"
+    name="$(get_param name)"
+    case "$iface" in wlan0|ap0|usb0|'') ;; *) json_err "Invalid interface" ;; esac
+    case "$act" in
+        wake)
+            valid_mac "$mac" || json_err "Invalid MAC address"
+            out="$(ether-wake -b -i "${iface:-wlan0}" "$mac" 2>&1)" || json_err "ether-wake failed: $out"
+            json_ok "Sent WoL magic packet to $mac on ${iface:-wlan0}."
+            ;;
+        add)
+            valid_mac "$mac" || json_err "Invalid MAC address"
+            [ -z "$name" ] && name="$mac"
+            clean_n="$(printf '%s' "$name" | tr -cd 'A-Za-z0-9._ -')"
+            printf '%s|%s|%s\n' "$clean_n" "$mac" "${iface:-wlan0}" >> /etc/jmr-wol.conf
+            json_ok "Saved WoL host '$clean_n'."
+            ;;
+        del)
+            valid_mac "$mac" || json_err "Invalid MAC address"
+            grep -vi "|$mac|" /etc/jmr-wol.conf > /tmp/wol.tmp 2>/dev/null && mv /tmp/wol.tmp /etc/jmr-wol.conf
+            json_ok "Removed $mac."
+            ;;
+        *) json_err "Unknown WoL action" ;;
+    esac
+}
+
+cmd_cron_act() {
+    act="$(get_param act)"
+    case "$act" in
+        start) rc-service crond start >/dev/null 2>&1 && json_ok "crond started." ;;
+        stop)  rc-service crond stop >/dev/null 2>&1 && json_ok "crond stopped." ;;
+        add)
+            sched="$(get_param sched)"
+            cmd="$(get_param cmd)"
+            [ -n "$sched" ] && [ -n "$cmd" ] || json_err "Schedule and command required"
+            [ "$(printf '%s' "$sched" | awk '{print NF}')" -eq 5 ] || json_err "Schedule must have 5 fields (e.g. */5 * * * *)"
+            printf '%s %s\n' "$sched" "$cmd" >> /etc/crontabs/root
+            chmod 600 /etc/crontabs/root
+            rc-service crond restart >/dev/null 2>&1 || true
+            json_ok "Cron job added."
+            ;;
+        del)
+            idx="$(get_param idx)"
+            case "$idx" in ''|*[!0-9]*) json_err "Invalid index" ;; esac
+            awk -v t="$idx" '!/^(#|$)/ {n++; if(n==t) next} {print}' /etc/crontabs/root > /tmp/cron.tmp && mv /tmp/cron.tmp /etc/crontabs/root
+            chmod 600 /etc/crontabs/root
+            rc-service crond restart >/dev/null 2>&1 || true
+            json_ok "Cron job removed."
+            ;;
+        *) json_err "Unknown cron action" ;;
+    esac
+}
+
+cmd_ups_act() {
+    act="$(get_param act)"
+    case "$act" in
+        save)
+            url="$(get_param url)"
+            low="$(get_param low)"
+            host="$(get_param host)"
+            pwr="$(get_param pwr)"
+            case "$low" in ''|*[!0-9]*) low=25 ;; esac
+            [ "$pwr" = "1" ] || pwr="0"
+            if [ -n "$url" ]; then
+                printf '%s' "$url" | grep -Eq '^https?://[A-Za-z0-9._:/?&=+-]+$' || json_err "Invalid webhook URL"
+            fi
+            if [ -n "$host" ]; then
+                printf '%s' "$host" | grep -Eq '^[A-Za-z0-9._:-]+$' || json_err "Invalid watch host"
+            fi
+            {
+                printf "WEBHOOK_URL='%s'\n" "$(shq "$url")"
+                printf "LOW_BATT_PCT='%s'\n" "$low"
+                printf "WATCH_HOST='%s'\n" "$(shq "$host")"
+                printf "NOTIFY_POWER='%s'\n" "$pwr"
+            } > /etc/conf.d/jmr-ups
+            json_ok "UPS watchdog config saved."
+            ;;
+        test)
+            out="$(/usr/sbin/jmr-ups-watch --test 2>&1)" || json_err "$out"
+            json_ok "$out"
+            ;;
+        *) json_err "Unknown UPS action" ;;
+    esac
+}
+
 OP="$(get_param op)"
 case "$OP" in
-    status)    cmd_status ;;
-    wifi_scan) cmd_wifi_scan ;;
-    wifi_save) cmd_wifi_save ;;
-    wifi_act)  cmd_wifi_act ;;
-    lte_save)  cmd_lte_save ;;
-    lte_act)   cmd_lte_act ;;
-    bt_ctrl)   cmd_bt_ctrl ;;
-    bt_scan)   cmd_bt_scan ;;
-    bt_dev)    cmd_bt_dev ;;
-    audio_act) cmd_audio_act ;;
-    led_save)  cmd_led_save ;;
+    status)      cmd_status ;;
+    wifi_scan)   cmd_wifi_scan ;;
+    wifi_save)   cmd_wifi_save ;;
+    wifi_act)    cmd_wifi_act ;;
+    lte_save)    cmd_lte_save ;;
+    lte_act)     cmd_lte_act ;;
+    bt_ctrl)     cmd_bt_ctrl ;;
+    bt_scan)     cmd_bt_scan ;;
+    bt_dev)      cmd_bt_dev ;;
+    audio_act)   cmd_audio_act ;;
+    led_save)    cmd_led_save ;;
+    home_status) cmd_home_status ;;
+    dns_save)    cmd_dns_save ;;
+    dns_rule)    cmd_dns_rule ;;
+    wol_act)     cmd_wol_act ;;
+    cron_act)    cmd_cron_act ;;
+    ups_act)     cmd_ups_act ;;
     *) json_err "Unknown operation '$OP'" ;;
 esac

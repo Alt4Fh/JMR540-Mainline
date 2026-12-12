@@ -64,7 +64,8 @@ pre{background:#0b1015;border:1px solid var(--line);border-radius:7px;padding:8p
 <div class="tabs">
   <div class="tab on" onclick="tab('wifi',this)">Wi-Fi</div>
   <div class="tab" onclick="tab('lte',this)">LTE Modem</div>
-  <div class="tab" onclick="tab('bt',this)">Bluetooth & Audio</div>
+  <div class="tab" onclick="tab('bt',this)">Bluetooth &amp; Audio</div>
+  <div class="tab" onclick="tab('home',this);loadHome()">Pi-hole &amp; Cron</div>
 </div>
 
 <!-- WIFI -->
@@ -173,6 +174,91 @@ pre{background:#0b1015;border:1px solid var(--line);border-radius:7px;padding:8p
   <div class="card">
     <h2>Bluetooth Devices</h2>
     <div id="b_devs">Loading...</div>
+  </div>
+</section>
+
+<!-- HOME SERVER / PI-HOLE / CRON -->
+<section id="p_home" class="panel">
+  <div class="card">
+    <h2>Pi-hole-lite DNS Adblocker <span id="hm_dm" class="chip"></span></h2>
+    <div class="kv">
+      <div class="kvi"><span>Total Queries</span><strong id="hm_qt">0</strong></div>
+      <div class="kvi"><span>Blocked (NXDOMAIN)</span><strong id="hm_qb">0</strong></div>
+      <div class="kvi"><span>Block Rate</span><strong id="hm_qp">0%</strong></div>
+      <div class="kvi"><span>Blocklist Rules</span><strong id="hm_qr">0</strong></div>
+    </div>
+    <div class="row">
+      <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_adb" style="width:auto"> Adblock</label>
+      <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_lan" style="width:auto"> LAN DNS (wlan0/usb0)</label>
+      <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_log" style="width:auto"> Query Log</label>
+      <button class="pri" onclick="saveDns()">Save &amp; Reload DNS</button>
+      <button onclick="dnsAct('update_lists')">Update Blocklists</button>
+      <button onclick="dnsAct('clear_log')">Clear Log</button>
+      <button onclick="loadHome()">Refresh</button>
+    </div>
+    <div class="grid" style="margin-top:10px">
+      <div>
+        <label>Whitelist Domain (Unblock)</label>
+        <div class="row" style="margin-top:0">
+          <input id="hm_wl_in" placeholder="e.g. analytics.example.com" style="flex:1">
+          <button onclick="dnsAct('wl_add',{domain:$('hm_wl_in').value})">Allow</button>
+        </div>
+        <div id="hm_wl_box" style="margin-top:6px;font-size:12px"></div>
+      </div>
+      <div>
+        <label>Custom dnsmasq Rules (/etc/dnsmasq.custom.conf)</label>
+        <textarea id="hm_cust" rows="4" style="width:100%;padding:7px;background:#0b1015;border:1px solid var(--line);border-radius:7px;color:var(--txt);font:12px monospace"></textarea>
+        <button class="sm" style="margin-top:4px" onclick="dnsAct('custom_save',{rules:$('hm_cust').value})">Save Custom Rules</button>
+      </div>
+    </div>
+    <div id="hm_top" style="margin-top:10px"></div>
+    <pre id="hm_qlog" style="display:none;max-height:160px"></pre>
+  </div>
+
+  <div class="card">
+    <h2>Wake-on-LAN &amp; LAN Devices</h2>
+    <div class="grid">
+      <div><label>Device Name</label><input id="wl_name" placeholder="My Desktop"></div>
+      <div><label>MAC Address</label><input id="wl_mac" placeholder="aa:bb:cc:dd:ee:ff"></div>
+      <div><label>Interface</label><select id="wl_if"><option value="wlan0">wlan0 (Home Wi-Fi)</option><option value="ap0">ap0 (Hotspot)</option><option value="usb0">usb0 (USB)</option></select></div>
+    </div>
+    <div class="row">
+      <button class="pri" onclick="wolAct('wake',{mac:$('wl_mac').value,iface:$('wl_if').value})">Wake Now</button>
+      <button onclick="wolAct('add',{name:$('wl_name').value,mac:$('wl_mac').value,iface:$('wl_if').value})">Save Host</button>
+    </div>
+    <div id="wl_saved" style="margin-top:8px"></div>
+    <div id="wl_neigh" style="margin-top:8px"></div>
+  </div>
+
+  <div class="card">
+    <h2>Cron Automation (<span id="cr_st">-</span>)</h2>
+    <div class="row" style="margin-top:0">
+      <button onclick="cronAct('start')">Start crond</button>
+      <button class="dan" onclick="cronAct('stop')">Stop crond</button>
+      <button onclick="cronPreset('*/5 * * * *','/usr/sbin/jmr-ups-watch')">+ UPS Watch (5m)</button>
+      <button onclick="cronPreset('0 4 * * 0','/usr/sbin/jmr-adblock-update')">+ Weekly Adblock</button>
+    </div>
+    <div class="row">
+      <input id="cr_sch" placeholder="*/5 * * * *" style="width:130px">
+      <input id="cr_cmd" placeholder="/usr/sbin/jmr-ups-watch" style="flex:1;min-width:180px">
+      <button class="pri" onclick="cronAct('add',{sched:$('cr_sch').value,cmd:$('cr_cmd').value})">Add Cron</button>
+    </div>
+    <div id="cr_list" style="margin-top:8px"></div>
+  </div>
+
+  <div class="card">
+    <h2>Battery UPS &amp; Power-Outage Watchdog</h2>
+    <div class="grid">
+      <div><label>Webhook URL (ntfy.sh / Discord / Slack)</label><input id="up_url" placeholder="https://ntfy.sh/my-jmr540-alerts"></div>
+      <div><label>Low Battery Alert (%)</label><input id="up_low" type="number" min="5" max="95" value="25"></div>
+      <div><label>Watch Host Ping (optional)</label><input id="up_host" placeholder="192.168.31.1"></div>
+      <div><label>Power Outage Alerts</label><select id="up_pwr"><option value="1">Enabled</option><option value="0">Disabled</option></select></div>
+    </div>
+    <div class="row">
+      <button class="pri" onclick="upsSave()">Save Watchdog</button>
+      <button onclick="upsTest()">Send Test Alert</button>
+    </div>
+    <pre id="up_log" style="display:none;max-height:130px"></pre>
   </div>
 </section>
 </div>
@@ -311,6 +397,39 @@ function devBt(m,a){runAction('bt_dev',{mac:m,act:a},800)}
 function audioAct(a){runAction('audio_act',{act:a,file:$('ba_file').value},1000)}
 function setVol(v){$('ba_vol_txt').textContent=v;runAction('audio_act',{act:'vol',val:v},300)}
 function setLed(m){runAction('led_save',{mode:m},4200)}
+
+async function loadHome(){
+  try{
+    const d=await api('home_status');
+    if(!d.ok){toast(d.error||'Home status error',1);return}
+    const D=d.dns, W=d.wol, C=d.cron, U=d.ups;
+    $('hm_dm').textContent=D.run?'dnsmasq Running':'dnsmasq Stopped';
+    $('hm_qt').textContent=D.tot; $('hm_qb').textContent=D.blk;
+    $('hm_qp').textContent=D.pct+'%'; $('hm_qr').textContent=D.rules.toLocaleString();
+    $('hm_adb').checked=!!D.adblock; $('hm_lan').checked=!!D.lan; $('hm_log').checked=!!D.log;
+    fillForm('hm_cust',D.custom);
+    $('hm_wl_box').innerHTML=D.whitelist.map(x=>`<span class="chip" style="margin:2px;display:inline-block">${esc(x)} <a href="#" onclick="dnsAct('wl_del',{domain:'${esc(x)}'});return false" style="color:var(--bad);text-decoration:none;margin-left:4px">x</a></span>`).join('')||'<span style="color:var(--mut)">No custom whitelist entries</span>';
+    $('hm_top').innerHTML=D.top.length?'<b>Top Blocked Domains</b><table><tr><th>Domain</th><th>Hits</th><th>Action</th></tr>'+D.top.map(t=>`<tr><td>${esc(t.d)}</td><td>${t.n}</td><td><button class="sm" onclick="dnsAct('wl_add',{domain:'${esc(t.d)}'})">Whitelist</button></td></tr>`).join('')+'</table>':'';
+    if(D.recent&&D.recent.length){$('hm_qlog').style.display='block';$('hm_qlog').textContent=D.recent.join('\n')}else $('hm_qlog').style.display='none';
+
+    $('wl_saved').innerHTML=W.saved.length?'<b>Saved Hosts</b><table><tr><th>Name</th><th>MAC</th><th>Iface</th><th>Action</th></tr>'+W.saved.map(h=>`<tr><td>${esc(h.name)}</td><td>${esc(h.mac)}</td><td>${esc(h.iface)}</td><td class="row" style="margin:0"><button class="sm pri" onclick="wolAct('wake',{mac:'${esc(h.mac)}',iface:'${esc(h.iface)}'})">Wake</button><button class="sm dan" onclick="wolAct('del',{mac:'${esc(h.mac)}'})">Del</button></td></tr>`).join('')+'</table>':'';
+    $('wl_neigh').innerHTML=W.neigh.length?'<b>Discovered LAN Neighbors (click to fill)</b><table><tr><th>IP</th><th>MAC</th><th>Iface</th><th>State</th></tr>'+W.neigh.map(n=>`<tr class="pick" onclick="$('wl_mac').value='${esc(n.mac)}';$('wl_if').value='${esc(n.dev)}';$('wl_name').value='${esc(n.ip)}'"><td>${esc(n.ip)}</td><td>${esc(n.mac)}</td><td>${esc(n.dev)}</td><td>${esc(n.state)}</td></tr>`).join('')+'</table>':'';
+
+    $('cr_st').innerHTML=`<span class="dot ${C.run?'ok':'bad'}"></span>${C.run?'Running':'Stopped'}`;
+    $('cr_list').innerHTML=C.jobs.length?'<table><tr><th>#</th><th>Cron Entry</th><th></th></tr>'+C.jobs.map((j,i)=>`<tr><td>${i+1}</td><td><code>${esc(j)}</code></td><td><button class="sm dan" onclick="cronAct('del',{idx:${i+1}})">Del</button></td></tr>`).join('')+'</table>':'<span style="color:var(--mut)">No active cron lines</span>';
+
+    fillForm('up_url',U.url); fillForm('up_low',U.low); fillForm('up_host',U.host);
+    if(document.activeElement!==$('up_pwr'))$('up_pwr').value=String(U.pwr);
+    if(U.log){$('up_log').style.display='block';$('up_log').textContent=U.log}
+  }catch(e){toast('Home error: '+e.message,1)}
+}
+async function saveDns(){const r=await api('dns_save',{adblock:$('hm_adb').checked?1:0,lan:$('hm_lan').checked?1:0,log:$('hm_log').checked?1:0});toast(r.ok?r.msg:r.error,!r.ok);loadHome()}
+async function dnsAct(a,p){const r=await api('dns_rule',Object.assign({act:a},p||{}));toast(r.ok?r.msg:r.error,!r.ok);if(a==='wl_add')$('hm_wl_in').value='';setTimeout(loadHome,400)}
+async function wolAct(a,p){const r=await api('wol_act',Object.assign({act:a},p||{}));toast(r.ok?r.msg:r.error,!r.ok);if(a!=='wake')loadHome()}
+async function cronAct(a,p){const r=await api('cron_act',Object.assign({act:a},p||{}));toast(r.ok?r.msg:r.error,!r.ok);loadHome()}
+function cronPreset(s,c){$('cr_sch').value=s;$('cr_cmd').value=c;cronAct('add',{sched:s,cmd:c})}
+async function upsSave(){const r=await api('ups_act',{act:'save',url:$('up_url').value,low:$('up_low').value,host:$('up_host').value,pwr:$('up_pwr').value});toast(r.ok?r.msg:r.error,!r.ok);loadHome()}
+async function upsTest(){const r=await api('ups_act',{act:'test'});toast(r.ok?r.msg:r.error,!r.ok);setTimeout(loadHome,400)}
 
 loadStatus();
 </script>

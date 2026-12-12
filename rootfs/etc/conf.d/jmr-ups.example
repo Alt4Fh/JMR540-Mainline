@@ -1,0 +1,6 @@
+# JMR540 UPS Watchdog configuration
+# Supported webhooks: https://ntfy.sh/<topic>, Discord, Slack, or any HTTP POST endpoint
+WEBHOOK_URL=''
+LOW_BATT_PCT='25'
+WATCH_HOST=''
+NOTIFY_POWER='1'

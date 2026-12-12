@@ -21,6 +21,8 @@ apply_ssh_acl() {
     iptables -A INPUT -p tcp --dport 21 -j DROP
     iptables -A INPUT -p tcp --dport 30000:30100 -j DROP
     iptables -A INPUT -i wwan0 -p tcp --dport 80 -j DROP
+    iptables -A INPUT -i wwan0 -p udp --dport 53 -j DROP
+    iptables -A INPUT -i wwan0 -p tcp --dport 53 -j DROP
 }
 
 wait_wlan0() {
@@ -146,6 +148,15 @@ HPEOF
     nohup hostapd -t /tmp/wifi/hostapd.conf >/var/log/hostapd.log 2>&1 </dev/null &
     echo $! > /var/run/hostapd.pid
     sleep 1
+    write_dnsmasq "$IFACE" "$IP_CIDR"
+    dnsmasq -C /tmp/wifi/dnsmasq.conf -x /var/run/dnsmasq.pid
+}
+
+write_dnsmasq() {
+    local IFACE="${1:-ap0}" IP_CIDR="${2:-192.168.10.1/24}"
+    local SUBNET="${IP_CIDR%.*}"
+    ADBLOCK_EN="1"; DNS_LAN="1"; DNS_LOG="1"
+    [ -f /etc/conf.d/jmr-pihole ] && . /etc/conf.d/jmr-pihole
     cat > /tmp/wifi/dnsmasq.conf << DNEOF
 user=root
 group=root
@@ -159,8 +170,26 @@ server=1.1.1.1
 server=8.8.8.8
 cache-size=1500
 DNEOF
-    [ -s /etc/dnsmasq.adblock.conf ] && echo "conf-file=/etc/dnsmasq.adblock.conf" >> /tmp/wifi/dnsmasq.conf
-    dnsmasq -C /tmp/wifi/dnsmasq.conf -x /var/run/dnsmasq.pid
+    if [ "$DNS_LAN" = "1" ]; then
+        cat >> /tmp/wifi/dnsmasq.conf << DNLAN
+interface=usb0
+no-dhcp-interface=usb0
+DNLAN
+        if [ "$IFACE" != "wlan0" ] && ip link show wlan0 >/dev/null 2>&1; then
+            cat >> /tmp/wifi/dnsmasq.conf << DNWL
+interface=wlan0
+no-dhcp-interface=wlan0
+DNWL
+        fi
+    fi
+    if [ "$DNS_LOG" = "1" ]; then
+        cat >> /tmp/wifi/dnsmasq.conf << DNLOG
+log-queries
+log-facility=/tmp/dnsmasq.log
+DNLOG
+    fi
+    [ -s /etc/dnsmasq.custom.conf ] && echo "conf-file=/etc/dnsmasq.custom.conf" >> /tmp/wifi/dnsmasq.conf
+    [ "$ADBLOCK_EN" = "1" ] && [ -s /etc/dnsmasq.adblock.conf ] && echo "conf-file=/etc/dnsmasq.adblock.conf" >> /tmp/wifi/dnsmasq.conf
 }
 
 start_repeater() {
@@ -214,6 +243,14 @@ case "$1" in
             off) stop_wifi ;;
             *) echo "Unknown WIFI_MODE: $WIFI_MODE" >&2; exit 1 ;;
         esac
+        ;;
+    dns-reload)
+        IF_CUR="ap0"
+        ip link show ap0 >/dev/null 2>&1 || IF_CUR="wlan0"
+        write_dnsmasq "$IF_CUR" "${AP_CIDR:-192.168.10.1/24}"
+        killall dnsmasq 2>/dev/null || true
+        sleep 1
+        dnsmasq -C /tmp/wifi/dnsmasq.conf -x /var/run/dnsmasq.pid
         ;;
     status)
         iw dev

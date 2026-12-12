@@ -1,0 +1,9 @@
+#!/bin/sh
+if [ -f /tmp/dnsmasq.log ] && [ "$(wc -l < /tmp/dnsmasq.log)" -gt 1500 ]; then
+    tail -n 800 /tmp/dnsmasq.log > /tmp/dnsmasq.log.1 2>/dev/null || true
+    mv -f /tmp/dnsmasq.log.1 /tmp/dnsmasq.log 2>/dev/null || true
+    [ -f /var/run/dnsmasq.pid ] && kill -USR2 "$(cat /var/run/dnsmasq.pid 2>/dev/null)" 2>/dev/null || true
+fi
+if [ -f /var/log/crond.log ] && [ "$(wc -l < /var/log/crond.log)" -gt 500 ]; then
+    tail -n 200 /var/log/crond.log > /var/log/crond.log.tmp 2>/dev/null && mv /var/log/crond.log.tmp /var/log/crond.log
+fi
