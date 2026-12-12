@@ -12,9 +12,7 @@ log_ts() {
 
 scan_wifi_into() {
     local csv="$1" ts="$2" seen_file="$3"
-    local out
-    out="$(timeout 8 iw dev wlan0 scan 2>/dev/null || true)"
-    if [ -z "$out" ] && wpa_cli -i wlan0 status >/dev/null 2>&1; then
+    if wpa_cli -i wlan0 status >/dev/null 2>&1; then
         wpa_cli -i wlan0 scan >/dev/null 2>&1 || true
         sleep 2
         wpa_cli -i wlan0 scan_results 2>/dev/null | awk -F'\t' -v ts="$ts" -v sf="$seen_file" '
@@ -27,6 +25,8 @@ scan_wifi_into() {
         }' >> "$csv"
         return 0
     fi
+    local out
+    out="$(timeout 8 iw dev wlan0 scan 2>/dev/null || true)"
     printf '%s\n' "$out" | awk -v ts="$ts" -v sf="$seen_file" '
     function flush() {
         if (bssid != "") {
@@ -134,7 +134,9 @@ run_loop() {
     echo "Timestamp,MAC,Name,Icon,RSSI_dBm" > "$bcsv"
 
     local cyc=0
-    while true; do
+    STOP_REQ=0
+    trap 'STOP_REQ=1' INT TERM
+    while [ "$STOP_REQ" -eq 0 ]; do
         ts="$(log_ts)"
         scan_wifi_into "$wcsv" "$ts" "$wseen"
         scan_lte_into "$lcsv" "$ts" "$lseen"
@@ -148,7 +150,7 @@ run_loop() {
         bc_u="$(count_uniq "$bseen")"
         printf 'running=1\nsession=%s\ncycles=%d\nwifi_seen=%d\nlte_seen=%d\nbt_seen=%d\nwifi_csv=%s\nlte_csv=%s\nbt_csv=%s\nupdated=%s\n' \
             "$stamp" "$cyc" "$wc_u" "$lc_u" "$bc_u" "$(basename "$wcsv")" "$(basename "$lcsv")" "$(basename "$bcsv")" "$ts" > "$ST_DIR/state"
-        sleep "$interval"
+        [ "$STOP_REQ" -eq 0 ] && sleep "$interval"
     done
 }
 
@@ -168,9 +170,14 @@ case "${1:-status}" in
         ;;
     stop)
         if is_running; then
-            kill "$(cat "$PIDFILE")" 2>/dev/null || true
-            sleep 1
-            kill -9 "$(cat "$PIDFILE")" 2>/dev/null || true
+            pid="$(cat "$PIDFILE")"
+            kill "$pid" 2>/dev/null || true
+            w=0
+            while [ "$w" -lt 6 ] && kill -0 "$pid" 2>/dev/null; do
+                sleep 1
+                w=$((w + 1))
+            done
+            kill -9 "$pid" 2>/dev/null || true
         fi
         rm -f "$PIDFILE"
         if [ -f "$ST_DIR/state" ]; then
