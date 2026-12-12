@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+description="JMR540 LED status monitor for Power, LTE, and Wi-Fi"
+command="/usr/sbin/jmr-ledd"
+command_background=true
+pidfile="/run/jmr-leds.pid"
+
+depend() {
+    need localmount
+    after jmr-wifi
+}

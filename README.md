@@ -83,4 +83,4 @@ Mainline Linux `6.18.67` port and lightweight Alpine Linux userspace for the **J
 - Access from USB (`http://192.168.7.1/`) or hotspot AP (`http://192.168.10.1/`); WAN LTE (`wwan0`) port `80` is blocked via `iptables`.
 
 ### Bluetooth + 2.4 GHz Wi-Fi Note
-Because the QCA9377 combo chip shares a single 2.4 GHz RF front-end between Wi-Fi and Bluetooth, `rootfs/etc/bluetooth/main.conf.snippet` enables **`ControllerMode = bredr`** so BLE background radio windows do not cut 2.4 GHz Wi-Fi throughput in half while still supporting Classic BR/EDR Bluetooth audio (A2DP SBC/AAC).
+Because the QCA9377 combo chip shares a single 2.4 GHz RF front-end between Wi-Fi and Bluetooth, `rootfs/etc/bluetooth/main.conf` sets **`ControllerMode = bredr`** so BLE background radio windows do not cut 2.4 GHz Wi-Fi throughput in half while still supporting Classic BR/EDR Bluetooth audio (A2DP SBC/AAC).

@@ -1,0 +1,141 @@
+#!/bin/sh
+STATE_DIR="/tmp/jmr-leds"
+rm -rf "$STATE_DIR"
+mkdir -p "$STATE_DIR"
+
+for p in /sys/class/leds/power_* /sys/class/leds/lte_* /sys/class/leds/wifi_*; do
+    [ -d "$p" ] || continue
+    echo none > "$p/trigger" 2>/dev/null || true
+    echo 0 > "$p/brightness" 2>/dev/null || true
+done
+
+set_led() {
+    local LED="$1"
+    local MODE="$2"
+    local A1="$3"
+    local A2="$4"
+    local BASE="/sys/class/leds/$LED"
+    [ -d "$BASE" ] || return 0
+    local SIG="${MODE}:${A1}:${A2}"
+    local PREV="$(cat "$STATE_DIR/$LED" 2>/dev/null || true)"
+    [ "$PREV" = "$SIG" ] && return 0
+
+    case "$MODE" in
+        off)
+            echo none > "$BASE/trigger" 2>/dev/null || true
+            echo 0 > "$BASE/brightness" 2>/dev/null || true
+            ;;
+        on)
+            echo none > "$BASE/trigger" 2>/dev/null || true
+            echo 1 > "$BASE/brightness" 2>/dev/null || true
+            ;;
+        blink)
+            if grep -q timer "$BASE/trigger" 2>/dev/null; then
+                echo timer > "$BASE/trigger" 2>/dev/null || true
+                echo "$A1" > "$BASE/delay_on" 2>/dev/null || true
+                echo "$A2" > "$BASE/delay_off" 2>/dev/null || true
+            else
+                echo none > "$BASE/trigger" 2>/dev/null || true
+                echo 1 > "$BASE/brightness" 2>/dev/null || true
+            fi
+            ;;
+        net)
+            if grep -q netdev "$BASE/trigger" 2>/dev/null; then
+                echo netdev > "$BASE/trigger" 2>/dev/null || true
+                echo "$A1" > "$BASE/device_name" 2>/dev/null || true
+                echo 1 > "$BASE/link" 2>/dev/null || true
+                echo 1 > "$BASE/tx" 2>/dev/null || true
+                echo 1 > "$BASE/rx" 2>/dev/null || true
+                if [ "$(cat "$BASE/device_name" 2>/dev/null || true)" != "$A1" ]; then
+                    return 0
+                fi
+            else
+                echo none > "$BASE/trigger" 2>/dev/null || true
+                echo 1 > "$BASE/brightness" 2>/dev/null || true
+            fi
+            ;;
+    esac
+    echo "$SIG" > "$STATE_DIR/$LED"
+}
+
+set_group() {
+    local G="$1"
+    local C="$2"
+    local M="$3"
+    local A1="$4"
+    local A2="$5"
+    local col
+    for col in red green blue; do
+        if [ "$col" = "$C" ]; then
+            set_led "${G}_${col}" "$M" "$A1" "$A2"
+        else
+            set_led "${G}_${col}" off
+        fi
+    done
+}
+
+tick=0
+last_qmi="INIT"
+while true; do
+    rproc="$(cat /sys/class/remoteproc/remoteproc0/state 2>/dev/null || echo missing)"
+    lte_booting=""
+    pgrep -f "/usr/sbin/jmr-lte-boot" >/dev/null 2>&1 && lte_booting=1
+    wifi_booting=""
+    pgrep -f "/sbin/jmr-wifi" >/dev/null 2>&1 && wifi_booting=1
+
+    # Power LED
+    if [ -n "$lte_booting" ] || [ -n "$wifi_booting" ]; then
+        set_group power blue blink 500 500
+    elif [ "$rproc" != "running" ]; then
+        set_group power red blink 200 200
+    else
+        set_group power green on
+    fi
+
+    # LTE LED
+    if ip route show default dev wwan0 2>/dev/null | grep -q default && \
+       ip -4 addr show dev wwan0 2>/dev/null | grep -q inet; then
+        set_group lte green net wwan0
+    elif [ "$rproc" != "running" ]; then
+        set_group lte red blink 200 200
+    else
+        if [ $((tick % 3)) -eq 0 ] || [ "$last_qmi" = "INIT" ]; then
+            card="$(qmicli -d qrtr://3 -p --uim-get-card-status 2>/dev/null || true)"
+            if echo "$card" | grep -q "Card state: 'absent'"; then
+                last_qmi="NO_SIM"
+            elif echo "$card" | grep -q "Card state: 'error:"; then
+                last_qmi="SIM_ERR"
+            elif echo "$card" | grep -q "Card state: 'present'"; then
+                serv="$(qmicli -d qrtr://3 -p --nas-get-serving-system 2>/dev/null || true)"
+                if echo "$serv" | grep -q "Registration state: 'registered'"; then
+                    last_qmi="REG"
+                else
+                    last_qmi="SEARCH"
+                fi
+            else
+                last_qmi="SEARCH"
+            fi
+        fi
+        case "$last_qmi" in
+            NO_SIM)  set_group lte red on ;;
+            SIM_ERR) set_group lte red blink 400 400 ;;
+            REG)     set_group lte blue on ;;
+            *)       set_group lte blue blink 400 400 ;;
+        esac
+    fi
+
+    # Wi-Fi LED
+    if ip link show ap0 2>/dev/null | grep -q "UP" && \
+       wpa_cli -i wlan0 status 2>/dev/null | grep -q "wpa_state=COMPLETED"; then
+        set_group wifi green net ap0
+    elif ip link show wlan0 2>/dev/null | grep -q "UP" && pgrep -x hostapd >/dev/null 2>&1; then
+        set_group wifi blue net wlan0
+    elif pgrep -x wpa_supplicant >/dev/null 2>&1; then
+        set_group wifi blue blink 250 250
+    else
+        set_group wifi red on
+    fi
+
+    tick=$((tick + 1))
+    sleep 4
+done
