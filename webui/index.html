@@ -65,7 +65,7 @@ pre{background:#0b1015;border:1px solid var(--line);border-radius:7px;padding:8p
   <div class="tab on" onclick="tab('wifi',this)">Wi-Fi</div>
   <div class="tab" onclick="tab('lte',this)">LTE Modem</div>
   <div class="tab" onclick="tab('bt',this)">Bluetooth &amp; Audio</div>
-  <div class="tab" onclick="tab('home',this);loadHome()">Pi-hole &amp; Cron</div>
+  <div class="tab" onclick="tab('home',this);loadHome()">Pi-hole &amp; WoL</div>
 </div>
 
 <!-- WIFI -->
@@ -229,37 +229,6 @@ pre{background:#0b1015;border:1px solid var(--line);border-radius:7px;padding:8p
     <div id="wl_saved" style="margin-top:8px"></div>
     <div id="wl_neigh" style="margin-top:8px"></div>
   </div>
-
-  <div class="card">
-    <h2>Cron Automation (<span id="cr_st">-</span>)</h2>
-    <div class="row" style="margin-top:0">
-      <button onclick="cronAct('start')">Start crond</button>
-      <button class="dan" onclick="cronAct('stop')">Stop crond</button>
-      <button onclick="cronPreset('*/5 * * * *','/usr/sbin/jmr-ups-watch')">+ UPS Watch (5m)</button>
-      <button onclick="cronPreset('0 4 * * 0','/usr/sbin/jmr-adblock-update')">+ Weekly Adblock</button>
-    </div>
-    <div class="row">
-      <input id="cr_sch" placeholder="*/5 * * * *" style="width:130px">
-      <input id="cr_cmd" placeholder="/usr/sbin/jmr-ups-watch" style="flex:1;min-width:180px">
-      <button class="pri" onclick="cronAct('add',{sched:$('cr_sch').value,cmd:$('cr_cmd').value})">Add Cron</button>
-    </div>
-    <div id="cr_list" style="margin-top:8px"></div>
-  </div>
-
-  <div class="card">
-    <h2>Battery UPS &amp; Power-Outage Watchdog</h2>
-    <div class="grid">
-      <div><label>Webhook URL (ntfy.sh / Discord / Slack)</label><input id="up_url" placeholder="https://ntfy.sh/my-jmr540-alerts"></div>
-      <div><label>Low Battery Alert (%)</label><input id="up_low" type="number" min="5" max="95" value="25"></div>
-      <div><label>Watch Host Ping (optional)</label><input id="up_host" placeholder="192.168.31.1"></div>
-      <div><label>Power Outage Alerts</label><select id="up_pwr"><option value="1">Enabled</option><option value="0">Disabled</option></select></div>
-    </div>
-    <div class="row">
-      <button class="pri" onclick="upsSave()">Save Watchdog</button>
-      <button onclick="upsTest()">Send Test Alert</button>
-    </div>
-    <pre id="up_log" style="display:none;max-height:130px"></pre>
-  </div>
 </section>
 </div>
 <div id="toast"></div>
@@ -402,7 +371,7 @@ async function loadHome(){
   try{
     const d=await api('home_status');
     if(!d.ok){toast(d.error||'Home status error',1);return}
-    const D=d.dns, W=d.wol, C=d.cron, U=d.ups;
+    const D=d.dns, W=d.wol;
     $('hm_dm').textContent=D.run?'dnsmasq Running':'dnsmasq Stopped';
     $('hm_qt').textContent=D.tot; $('hm_qb').textContent=D.blk;
     $('hm_qp').textContent=D.pct+'%'; $('hm_qr').textContent=D.rules.toLocaleString();
@@ -414,22 +383,11 @@ async function loadHome(){
 
     $('wl_saved').innerHTML=W.saved.length?'<b>Saved Hosts</b><table><tr><th>Name</th><th>MAC</th><th>Iface</th><th>Action</th></tr>'+W.saved.map(h=>`<tr><td>${esc(h.name)}</td><td>${esc(h.mac)}</td><td>${esc(h.iface)}</td><td class="row" style="margin:0"><button class="sm pri" onclick="wolAct('wake',{mac:'${esc(h.mac)}',iface:'${esc(h.iface)}'})">Wake</button><button class="sm dan" onclick="wolAct('del',{mac:'${esc(h.mac)}'})">Del</button></td></tr>`).join('')+'</table>':'';
     $('wl_neigh').innerHTML=W.neigh.length?'<b>Discovered LAN Neighbors (click to fill)</b><table><tr><th>IP</th><th>MAC</th><th>Iface</th><th>State</th></tr>'+W.neigh.map(n=>`<tr class="pick" onclick="$('wl_mac').value='${esc(n.mac)}';$('wl_if').value='${esc(n.dev)}';$('wl_name').value='${esc(n.ip)}'"><td>${esc(n.ip)}</td><td>${esc(n.mac)}</td><td>${esc(n.dev)}</td><td>${esc(n.state)}</td></tr>`).join('')+'</table>':'';
-
-    $('cr_st').innerHTML=`<span class="dot ${C.run?'ok':'bad'}"></span>${C.run?'Running':'Stopped'}`;
-    $('cr_list').innerHTML=C.jobs.length?'<table><tr><th>#</th><th>Cron Entry</th><th></th></tr>'+C.jobs.map((j,i)=>`<tr><td>${i+1}</td><td><code>${esc(j)}</code></td><td><button class="sm dan" onclick="cronAct('del',{idx:${i+1}})">Del</button></td></tr>`).join('')+'</table>':'<span style="color:var(--mut)">No active cron lines</span>';
-
-    fillForm('up_url',U.url); fillForm('up_low',U.low); fillForm('up_host',U.host);
-    if(document.activeElement!==$('up_pwr'))$('up_pwr').value=String(U.pwr);
-    if(U.log){$('up_log').style.display='block';$('up_log').textContent=U.log}
   }catch(e){toast('Home error: '+e.message,1)}
 }
 async function saveDns(){const r=await api('dns_save',{adblock:$('hm_adb').checked?1:0,lan:$('hm_lan').checked?1:0,log:$('hm_log').checked?1:0});toast(r.ok?r.msg:r.error,!r.ok);loadHome()}
 async function dnsAct(a,p){const r=await api('dns_rule',Object.assign({act:a},p||{}));toast(r.ok?r.msg:r.error,!r.ok);if(a==='wl_add')$('hm_wl_in').value='';setTimeout(loadHome,400)}
 async function wolAct(a,p){const r=await api('wol_act',Object.assign({act:a},p||{}));toast(r.ok?r.msg:r.error,!r.ok);if(a!=='wake')loadHome()}
-async function cronAct(a,p){const r=await api('cron_act',Object.assign({act:a},p||{}));toast(r.ok?r.msg:r.error,!r.ok);loadHome()}
-function cronPreset(s,c){$('cr_sch').value=s;$('cr_cmd').value=c;cronAct('add',{sched:s,cmd:c})}
-async function upsSave(){const r=await api('ups_act',{act:'save',url:$('up_url').value,low:$('up_low').value,host:$('up_host').value,pwr:$('up_pwr').value});toast(r.ok?r.msg:r.error,!r.ok);loadHome()}
-async function upsTest(){const r=await api('ups_act',{act:'test'});toast(r.ok?r.msg:r.error,!r.ok);setTimeout(loadHome,400)}
 
 loadStatus();
 </script>

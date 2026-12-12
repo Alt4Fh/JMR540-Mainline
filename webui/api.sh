@@ -576,12 +576,15 @@ cmd_led_save() {
 }
 
 cmd_home_status() {
-    ADBLOCK_EN="1"; DNS_LAN="1"; DNS_LOG="1"
+    ADBLOCK_EN="1"; DNS_LAN="1"; DNS_LOG="0"
     [ -f /etc/conf.d/jmr-pihole ] && . /etc/conf.d/jmr-pihole
+    if [ -f /tmp/dnsmasq.log ] && [ "$(wc -l < /tmp/dnsmasq.log)" -gt 1500 ]; then
+        tail -n 800 /tmp/dnsmasq.log > /tmp/dnsmasq.log.1 2>/dev/null || true
+        mv -f /tmp/dnsmasq.log.1 /tmp/dnsmasq.log 2>/dev/null || true
+        [ -f /var/run/dnsmasq.pid ] && kill -USR2 "$(cat /var/run/dnsmasq.pid 2>/dev/null)" 2>/dev/null || true
+    fi
     rules="$(wc -l < /etc/dnsmasq.adblock.conf 2>/dev/null || echo 0)"
     dm_run=0; pgrep -x dnsmasq >/dev/null 2>&1 && dm_run=1
-    cron_run=0
-    [ -f /run/crond.pid ] && kill -0 "$(cat /run/crond.pid 2>/dev/null)" 2>/dev/null && cron_run=1
 
     # Parse dnsmasq query log stats
     eval "$(awk '
@@ -618,18 +621,10 @@ cmd_home_status() {
     } BEGIN{printf "["} END{printf "]"}')"
     [ -z "$neigh" ] && neigh="[]"
 
-    # Cron & UPS config
-    crontabs="$(grep -vE '^(#|$)' /etc/crontabs/root 2>/dev/null | awk 'BEGIN{printf "["} {if(NR>1)printf ","; gsub(/\\/,"\\\\",$0); gsub(/"/,"\\\"",$0); gsub(/\t/," ",$0); gsub(/\r/,"",$0); printf "\"%s\"", $0} END{printf "]"}')"
-    [ -z "$crontabs" ] && crontabs="[]"
-    WEBHOOK_URL=""; LOW_BATT_PCT="25"; WATCH_HOST=""; NOTIFY_POWER="1"
-    [ -f /etc/conf.d/jmr-ups ] && . /etc/conf.d/jmr-ups
-    ups_log="$(tail -n 12 /data/ups_events.log 2>/dev/null || true)"
-
-    emit_json "$(printf '{"ok":true,"dns":{"run":%d,"adblock":%s,"lan":%s,"log":%s,"rules":%d,"tot":%d,"blk":%d,"pct":%d,"top":%s,"recent":%s,"whitelist":%s,"custom":"%s"},"wol":{"saved":%s,"neigh":%s},"cron":{"run":%d,"jobs":%s},"ups":{"url":"%s","low":%s,"host":"%s","pwr":%s,"log":"%s"}}' \
-        "$dm_run" "${ADBLOCK_EN:-1}" "${DNS_LAN:-1}" "${DNS_LOG:-1}" "$rules" "${q_tot:-0}" "${q_blk:-0}" "$pct" \
+    emit_json "$(printf '{"ok":true,"dns":{"run":%d,"adblock":%s,"lan":%s,"log":%s,"rules":%d,"tot":%d,"blk":%d,"pct":%d,"top":%s,"recent":%s,"whitelist":%s,"custom":"%s"},"wol":{"saved":%s,"neigh":%s}}' \
+        "$dm_run" "${ADBLOCK_EN:-1}" "${DNS_LAN:-1}" "${DNS_LOG:-0}" "$rules" "${q_tot:-0}" "${q_blk:-0}" "$pct" \
         "$top_blk" "$recent_q" "$wl" "$(jstr "$custom")" \
-        "$wol_list" "$neigh" "$cron_run" "$crontabs" \
-        "$(jstr "$WEBHOOK_URL")" "${LOW_BATT_PCT:-25}" "$(jstr "$WATCH_HOST")" "${NOTIFY_POWER:-1}" "$(jstr "$ups_log")")"
+        "$wol_list" "$neigh")"
 }
 
 cmd_dns_save() {
@@ -710,65 +705,6 @@ cmd_wol_act() {
     esac
 }
 
-cmd_cron_act() {
-    act="$(get_param act)"
-    case "$act" in
-        start) rc-service crond start >/dev/null 2>&1 && json_ok "crond started." ;;
-        stop)  rc-service crond stop >/dev/null 2>&1 && json_ok "crond stopped." ;;
-        add)
-            sched="$(get_param sched)"
-            cmd="$(get_param cmd)"
-            [ -n "$sched" ] && [ -n "$cmd" ] || json_err "Schedule and command required"
-            [ "$(printf '%s' "$sched" | awk '{print NF}')" -eq 5 ] || json_err "Schedule must have 5 fields (e.g. */5 * * * *)"
-            printf '%s %s\n' "$sched" "$cmd" >> /etc/crontabs/root
-            chmod 600 /etc/crontabs/root
-            rc-service crond restart >/dev/null 2>&1 || true
-            json_ok "Cron job added."
-            ;;
-        del)
-            idx="$(get_param idx)"
-            case "$idx" in ''|*[!0-9]*) json_err "Invalid index" ;; esac
-            awk -v t="$idx" '!/^(#|$)/ {n++; if(n==t) next} {print}' /etc/crontabs/root > /tmp/cron.tmp && mv /tmp/cron.tmp /etc/crontabs/root
-            chmod 600 /etc/crontabs/root
-            rc-service crond restart >/dev/null 2>&1 || true
-            json_ok "Cron job removed."
-            ;;
-        *) json_err "Unknown cron action" ;;
-    esac
-}
-
-cmd_ups_act() {
-    act="$(get_param act)"
-    case "$act" in
-        save)
-            url="$(get_param url)"
-            low="$(get_param low)"
-            host="$(get_param host)"
-            pwr="$(get_param pwr)"
-            case "$low" in ''|*[!0-9]*) low=25 ;; esac
-            [ "$pwr" = "1" ] || pwr="0"
-            if [ -n "$url" ]; then
-                printf '%s' "$url" | grep -Eq '^https?://[A-Za-z0-9._:/?&=+-]+$' || json_err "Invalid webhook URL"
-            fi
-            if [ -n "$host" ]; then
-                printf '%s' "$host" | grep -Eq '^[A-Za-z0-9._:-]+$' || json_err "Invalid watch host"
-            fi
-            {
-                printf "WEBHOOK_URL='%s'\n" "$(shq "$url")"
-                printf "LOW_BATT_PCT='%s'\n" "$low"
-                printf "WATCH_HOST='%s'\n" "$(shq "$host")"
-                printf "NOTIFY_POWER='%s'\n" "$pwr"
-            } > /etc/conf.d/jmr-ups
-            json_ok "UPS watchdog config saved."
-            ;;
-        test)
-            out="$(/usr/sbin/jmr-ups-watch --test 2>&1)" || json_err "$out"
-            json_ok "$out"
-            ;;
-        *) json_err "Unknown UPS action" ;;
-    esac
-}
-
 OP="$(get_param op)"
 case "$OP" in
     status)      cmd_status ;;
@@ -786,7 +722,5 @@ case "$OP" in
     dns_save)    cmd_dns_save ;;
     dns_rule)    cmd_dns_rule ;;
     wol_act)     cmd_wol_act ;;
-    cron_act)    cmd_cron_act ;;
-    ups_act)     cmd_ups_act ;;
     *) json_err "Unknown operation '$OP'" ;;
 esac
