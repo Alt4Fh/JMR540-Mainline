@@ -130,6 +130,7 @@ read_power_hw() {
 tick=0
 last_qmi="INIT"
 last_rsrp=0
+sim_seen=0
 while true; do
     LED_MODE="normal"
     [ -f "$CONF" ] && . "$CONF"
@@ -195,6 +196,7 @@ while true; do
         set_group lte off
     elif ip route show default dev wwan0 2>/dev/null | grep -q default && \
          ip -4 addr show dev wwan0 2>/dev/null | grep -q inet; then
+        sim_seen=1
         if [ $((tick % 3)) -eq 0 ] || [ "$last_rsrp" -eq 0 ]; then
             sig="$(timeout 2 qmicli -d qrtr://3 -p --nas-get-signal-strength 2>/dev/null || true)"
             rv="$(printf '%s\n' "$sig" | awk "/^RSRP:/{f=1;next} f&&/Network/{sub(/.*: '/,\"\"); sub(/ dBm.*/,\"\"); print int(\$0); exit}")"
@@ -223,8 +225,13 @@ while true; do
             l_desc="lte_strong(${last_rsrp}dBm)"
         fi
     elif [ "$rproc" != "running" ]; then
-        [ "$LED_MODE" = "quiet" ] && set_group lte red on || set_group lte red blink 200 200
-        l_desc="modem_down"
+        if [ "$sim_seen" -eq 0 ]; then
+            set_group lte off
+            l_desc="no_sim"
+        else
+            [ "$LED_MODE" = "quiet" ] && set_group lte red on || set_group lte red blink 200 200
+            l_desc="modem_down"
+        fi
     else
         if [ $((tick % 3)) -eq 0 ] || [ "$last_qmi" = "INIT" ]; then
             card="$(timeout 2 qmicli -d qrtr://3 -p --uim-get-card-status 2>/dev/null || true)"
@@ -233,6 +240,7 @@ while true; do
             elif echo "$card" | grep -q "Card state: 'error:"; then
                 last_qmi="SIM_ERR"
             elif echo "$card" | grep -q "Card state: 'present'"; then
+                sim_seen=1
                 serv="$(timeout 2 qmicli -d qrtr://3 -p --nas-get-serving-system 2>/dev/null || true)"
                 if echo "$serv" | grep -q "Registration state: 'registered'"; then
                     last_qmi="REG"
@@ -240,16 +248,12 @@ while true; do
                     last_qmi="SEARCH"
                 fi
             else
-                last_qmi="SEARCH"
+                [ "$sim_seen" -eq 1 ] && last_qmi="SEARCH" || last_qmi="NO_SIM"
             fi
         fi
         case "$last_qmi" in
             NO_SIM)
-                if [ "$LED_MODE" = "quiet" ]; then
-                    set_group lte off
-                else
-                    set_group lte red blink 100 2900
-                fi
+                set_group lte off
                 l_desc="no_sim"
                 ;;
             SIM_ERR)
