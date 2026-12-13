@@ -145,7 +145,7 @@ cmd_status() {
     host_n="$(hostname 2>/dev/null || echo jmr540)"
 
     # Wi-Fi config & live
-    WIFI_MODE="repeater"; STA_SSID=""; STA_PASS=""; AP_SSID="JMR540-Extender"; AP_PASS="12345678"; AP_CHAN="1"; AP_CIDR="192.168.10.1/24"
+    WIFI_MODE="repeater"; STA_SSID=""; STA_PASS=""; STA_CIDR=""; STA_GW=""; AP_SSID="JMR540-Extender"; AP_PASS="12345678"; AP_CHAN="1"; AP_CIDR="192.168.10.1/24"
     [ -f /etc/conf.d/jmr-wifi ] && . /etc/conf.d/jmr-wifi
     wpa_st="$(wpa_cli -i wlan0 status 2>/dev/null || true)"
     sta_state="$(printf '%s\n' "$wpa_st" | sed -n 's/^wpa_state=//p' | head -n1)"
@@ -282,8 +282,8 @@ cmd_status() {
     led_sum="$(cat /tmp/jmr-leds/summary 2>/dev/null || true)"
     printf '"sys":{"host":"%s","uptime":%d,"mem_tot":%d,"mem_used":%d,"mem_avail":%d,"led_mode":"%s","led_sum":"%s","batt":%s},' \
         "$(jstr "$host_n")" "$up_s" "$mem_tot" "$mem_used" "$mem_avail" "$(jstr "$LED_MODE")" "$(jstr "$led_sum")" "$(get_batt_json)"
-    printf '"wifi":{"cfg_mode":"%s","cfg_sta_ssid":"%s","cfg_sta_pass":"%s","cfg_ap_ssid":"%s","cfg_ap_pass":"%s","cfg_ap_chan":"%s","cfg_ap_cidr":"%s","sta_state":"%s","sta_ssid":"%s","sta_ip":"%s","sta_sig":"%s","sta_freq":"%s","ap_if":"%s","ap_ssid":"%s","ap_ip":"%s","ap_chan":"%s","clients":%s,"log":"%s"},' \
-        "$(jstr "$WIFI_MODE")" "$(jstr "$STA_SSID")" "$(jstr "$STA_PASS")" "$(jstr "$AP_SSID")" "$(jstr "$AP_PASS")" "$(jstr "$AP_CHAN")" "$(jstr "$AP_CIDR")" \
+    printf '"wifi":{"cfg_mode":"%s","cfg_sta_ssid":"%s","cfg_sta_pass":"%s","cfg_sta_cidr":"%s","cfg_sta_gw":"%s","cfg_ap_ssid":"%s","cfg_ap_pass":"%s","cfg_ap_chan":"%s","cfg_ap_cidr":"%s","sta_state":"%s","sta_ssid":"%s","sta_ip":"%s","sta_sig":"%s","sta_freq":"%s","ap_if":"%s","ap_ssid":"%s","ap_ip":"%s","ap_chan":"%s","clients":%s,"log":"%s"},' \
+        "$(jstr "$WIFI_MODE")" "$(jstr "$STA_SSID")" "$(jstr "$STA_PASS")" "$(jstr "$STA_CIDR")" "$(jstr "$STA_GW")" "$(jstr "$AP_SSID")" "$(jstr "$AP_PASS")" "$(jstr "$AP_CHAN")" "$(jstr "$AP_CIDR")" \
         "$(jstr "$sta_state")" "$(jstr "$sta_cur_ssid")" "$(jstr "$sta_ip")" "$(jstr "$sta_sig")" "$(jstr "$sta_freq")" \
         "$(jstr "$ap_if")" "$(jstr "$ap_cur_ssid")" "$(jstr "$ap_ip")" "$(jstr "$ap_cur_chan")" "$ap_clients" "$(jstr "$wifi_log")"
     printf '"lte":{"cfg_apn":"%s","modem":"%s","wwan_ip":"%s","wds_up":%d,"sim":"%s","reg":"%s","ps":"%s","plmn":"%s","rat":"%s","rssi":"%s","rsrp":"%s","snr":"%s","log":"%s"},' \
@@ -347,6 +347,8 @@ cmd_wifi_save() {
     mode="$(get_param mode)"
     sta_ssid="$(get_param sta_ssid)"
     sta_pass="$(get_param sta_pass)"
+    sta_cidr="$(get_param sta_cidr)"
+    sta_gw="$(get_param sta_gw)"
     ap_ssid="$(get_param ap_ssid)"
     ap_pass="$(get_param ap_pass)"
     ap_chan="$(get_param ap_chan)"
@@ -363,6 +365,13 @@ cmd_wifi_save() {
     esac
     [ -z "$ap_ssid" ] && ap_ssid="JMR540-Extender"
     [ -n "$ap_pass" ] && [ "${#ap_pass}" -lt 8 ] && json_err "AP password must be at least 8 characters"
+    if [ -n "$sta_cidr" ]; then
+        case "$sta_cidr" in */*) ;; *) sta_cidr="${sta_cidr}/24" ;; esac
+        printf '%s' "$sta_cidr" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$' || json_err "Invalid STA IP/CIDR (e.g. 192.168.31.230/24)"
+    fi
+    if [ -n "$sta_gw" ]; then
+        printf '%s' "$sta_gw" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || json_err "Invalid STA Gateway IP"
+    fi
     [ -z "$ap_cidr" ] && ap_cidr="192.168.10.1/24"
     printf '%s' "$ap_cidr" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$' || json_err "Invalid AP CIDR (use e.g. 192.168.10.1/24)"
 
@@ -371,6 +380,8 @@ cmd_wifi_save() {
         printf "WIFI_MODE='%s'\n" "$(shq "$mode")"
         printf "STA_SSID='%s'\n" "$(shq "$sta_ssid")"
         printf "STA_PASS='%s'\n" "$(shq "$sta_pass")"
+        printf "STA_CIDR='%s'\n" "$(shq "$sta_cidr")"
+        printf "STA_GW='%s'\n" "$(shq "$sta_gw")"
         printf "AP_SSID='%s'\n" "$(shq "$ap_ssid")"
         printf "AP_PASS='%s'\n" "$(shq "$ap_pass")"
         printf "AP_CHAN='%s'\n" "$(shq "$ap_chan")"

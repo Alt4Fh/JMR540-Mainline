@@ -7,6 +7,9 @@ WIFI_MODE='repeater'
 
 STA_SSID='MyUpstreamWiFi'
 STA_PASS='changeme_sta_password'
+# Optional static IP for wlan0 (leave empty for DHCP):
+STA_CIDR=''
+STA_GW=''
 
 AP_SSID='JMR540-Extender'
 AP_PASS='12345678'

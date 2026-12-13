@@ -98,7 +98,16 @@ WPEOF
     echo "STA state: $st"
     [ "$st" = "COMPLETED" ] || { wpa_cli -i wlan0 status 2>/dev/null || true; return 1; }
     iw dev wlan0 set power_save off 2>/dev/null || true
-    udhcpc -i wlan0 -n -q -t 6 -s /usr/share/udhcpc/default.script
+    if [ -n "${STA_CIDR:-}" ]; then
+        case "$STA_CIDR" in */*) ;; *) STA_CIDR="${STA_CIDR}/24" ;; esac
+        GW="${STA_GW:-${STA_CIDR%.*}.1}"
+        ip addr flush dev wlan0 2>/dev/null || true
+        ip addr add "$STA_CIDR" dev wlan0
+        ip route replace default via "$GW" dev wlan0 metric 304
+        printf 'nameserver %s\nnameserver 1.1.1.1\n' "$GW" > /etc/resolv.conf
+    else
+        udhcpc -i wlan0 -n -q -t 6 -s /usr/share/udhcpc/default.script
+    fi
     [ "$(date +%Y)" -lt 2026 ] && (ntpd -n -q -p pool.ntp.org >/dev/null 2>&1 &)
     echo 1 > /proc/sys/net/ipv4/ip_forward
     iptables -t nat -C POSTROUTING -o wlan0 -j MASQUERADE 2>/dev/null || \
