@@ -8,19 +8,22 @@ emit_json() {
     exit 0
 }
 
-BODY=""
-if [ "${REQUEST_METHOD:-GET}" = "POST" ]; then
-    CL="${CONTENT_LENGTH:-0}"
-    case "$CL" in
-        ''|*[!0-9]*) CL=0 ;;
-    esac
-    if [ "$CL" -gt 0 ] && [ "$CL" -le 16384 ]; then
-        BODY="$(dd bs=1 count="$CL" 2>/dev/null)"
-    fi
-fi
-
 RAW="${QUERY_STRING:-}"
-[ -n "$BODY" ] && RAW="${RAW}&${BODY}"
+if [ "${REQUEST_METHOD:-GET}" = "POST" ]; then
+    case "$RAW" in
+        *op=dns_deploy*) ;;
+        *)
+            CL="${CONTENT_LENGTH:-0}"
+            case "$CL" in
+                ''|*[!0-9]*) CL=0 ;;
+            esac
+            if [ "$CL" -gt 0 ] && [ "$CL" -le 16384 ]; then
+                BODY="$(dd bs=1 count="$CL" 2>/dev/null)"
+                [ -n "$BODY" ] && RAW="${RAW}&${BODY}"
+            fi
+            ;;
+    esac
+fi
 
 get_param() {
     printf '%s' "$RAW" | awk -v k="$1" '
@@ -605,6 +608,11 @@ cmd_led_save() {
     json_ok "LED mode set to '$mode'."
 }
 
+json_lines_arr() {
+    out="$(grep -vE '^[[:space:]]*(#|$)' "$1" 2>/dev/null | awk 'BEGIN{printf "["} {if(NR>1)printf ","; gsub(/\\/,"\\\\",$0); gsub(/"/,"\\\"",$0); gsub(/\t/," ",$0); printf "\"%s\"", $0} END{printf "]"}')"
+    [ -n "$out" ] && printf '%s' "$out" || printf '[]'
+}
+
 cmd_home_status() {
     ADBLOCK_EN="1"; DNS_LAN="1"; DNS_LOG="0"
     [ -f /etc/conf.d/jmr-pihole ] && . /etc/conf.d/jmr-pihole
@@ -634,8 +642,10 @@ cmd_home_status() {
     } BEGIN{printf "["} END{printf "]"}')"
     [ -z "$recent_q" ] && recent_q="[]"
 
-    wl="$(grep -vE '^(#|$)' /etc/jmr-adblock.whitelist 2>/dev/null | awk 'BEGIN{printf "["} {if(NR>1)printf ","; gsub(/\\/,"\\\\",$0); gsub(/"/,"\\\"",$0); gsub(/\t/," ",$0); printf "\"%s\"", $0} END{printf "]"}')"
-    [ -z "$wl" ] && wl="[]"
+    wl="$(json_lines_arr /etc/jmr-adblock.whitelist)"
+    bl_urls="$(json_lines_arr /etc/jmr-adblock.urls)"
+    upd=0; pgrep -f '/usr/sbin/jmr-adblock-update' >/dev/null 2>&1 && upd=1
+    upd_log="$(tail -n 1 /var/log/jmr-adblock.log 2>/dev/null || true)"
     custom="$(cat /etc/dnsmasq.custom.conf 2>/dev/null || true)"
 
     # WoL saved + discovered neighbors
@@ -651,9 +661,9 @@ cmd_home_status() {
     } BEGIN{printf "["} END{printf "]"}')"
     [ -z "$neigh" ] && neigh="[]"
 
-    emit_json "$(printf '{"ok":true,"dns":{"run":%d,"adblock":%s,"lan":%s,"log":%s,"rules":%d,"tot":%d,"blk":%d,"pct":%d,"top":%s,"recent":%s,"whitelist":%s,"custom":"%s"},"wol":{"saved":%s,"neigh":%s}}' \
-        "$dm_run" "${ADBLOCK_EN:-1}" "${DNS_LAN:-1}" "${DNS_LOG:-0}" "$rules" "${q_tot:-0}" "${q_blk:-0}" "$pct" \
-        "$top_blk" "$recent_q" "$wl" "$(jstr "$custom")" \
+    emit_json "$(printf '{"ok":true,"dns":{"run":%d,"adblock":%s,"lan":%s,"log":%s,"rules":%d,"tot":%d,"blk":%d,"pct":%d,"upd":%d,"upd_log":"%s","top":%s,"recent":%s,"whitelist":%s,"bl_urls":%s,"custom":"%s"},"wol":{"saved":%s,"neigh":%s}}' \
+        "$dm_run" "${ADBLOCK_EN:-1}" "${DNS_LAN:-1}" "${DNS_LOG:-0}" "$rules" "${q_tot:-0}" "${q_blk:-0}" "$pct" "$upd" "$(jstr "$upd_log")" \
+        "$top_blk" "$recent_q" "$wl" "$bl_urls" "$(jstr "$custom")" \
         "$wol_list" "$neigh")"
 }
 
@@ -665,6 +675,69 @@ cmd_dns_save() {
     printf "ADBLOCK_EN='%s'\nDNS_LAN='%s'\nDNS_LOG='%s'\n" "$adb" "$lan" "$dlog" > /etc/conf.d/jmr-pihole || json_err "Failed to save DNS settings"
     /sbin/jmr-wifi dns-reload >/dev/null 2>&1 || json_err "dnsmasq reload failed"
     json_ok "Pi-hole-lite DNS settings applied."
+}
+
+valid_http_url() {
+    [ "${#1}" -le 512 ] && printf '%s' "$1" | grep -Eq '^https?://[]A-Za-z0-9._~:/?#[@!$&()*+,;=%-]+$'
+}
+
+cmd_dns_export() {
+    if [ -s /etc/dnsmasq.adblock.conf ]; then
+        sz="$(wc -c < /etc/dnsmasq.adblock.conf)"
+        printf 'Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: %s\r\n\r\n' "$sz"
+        cat /etc/dnsmasq.adblock.conf
+    else
+        printf 'Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n'
+    fi
+    exit 0
+}
+
+cmd_dns_fetch() {
+    url="$(get_param url)"
+    valid_http_url "$url" || json_err "Invalid http(s) URL"
+    printf 'Content-Type: application/octet-stream\r\nCache-Control: no-store\r\n\r\n'
+    exec wget -q -T 60 -U "JMR540-Adblock/1.0" -O - "$url"
+}
+
+cmd_dns_deploy() {
+    [ "${REQUEST_METHOD:-GET}" = "POST" ] || json_err "POST required"
+    CL="${CONTENT_LENGTH:-0}"
+    case "$CL" in ''|*[!0-9]*) CL=0 ;; esac
+    [ "$CL" -gt 0 ] && [ "$CL" -le 33554432 ] || json_err "Invalid upload size ($CL)"
+    [ -d /data ] && TMPD="/data/.jmr-deploy.$$" || TMPD="/tmp/.jmr-deploy.$$"
+    mkdir -p "$TMPD"
+    trap 'rm -rf "$TMPD"' EXIT
+    head -c "$CL" > "$TMPD/raw" || json_err "Failed reading upload body"
+    [ -s "$TMPD/raw" ] || json_err "Empty blocklist upload"
+    if head -c 2 "$TMPD/raw" 2>/dev/null | od -An -tx1 | grep -q "1f *8b"; then
+        gzip -dc "$TMPD/raw" > "$TMPD/in.conf" 2>/dev/null || json_err "Corrupt gzip stream"
+        rm -f "$TMPD/raw"
+    else
+        mv "$TMPD/raw" "$TMPD/in.conf"
+    fi
+    [ -s "$TMPD/in.conf" ] || json_err "Blocklist is empty"
+    bad="$(grep -Ev '^local=/' "$TMPD/in.conf" | head -n 1 || true)"
+    [ -z "$bad" ] || json_err "Invalid rule format: $bad"
+    dnsmasq --test -C "$TMPD/in.conf" >/dev/null 2>&1 || json_err "dnsmasq syntax check failed"
+    mv "$TMPD/in.conf" /etc/dnsmasq.adblock.conf
+    chmod 644 /etc/dnsmasq.adblock.conf
+    add_url="$(get_param add_url)"
+    if [ -n "$add_url" ]; then
+        valid_http_url "$add_url" || json_err "Invalid add_url"
+        touch /etc/jmr-adblock.urls
+        grep -Fqx "$add_url" /etc/jmr-adblock.urls 2>/dev/null || printf '%s\n' "$add_url" >> /etc/jmr-adblock.urls
+    fi
+    del_url="$(get_param del_url)"
+    if [ -n "$del_url" ] && [ -f /etc/jmr-adblock.urls ]; then
+        grep -Fvx "$del_url" /etc/jmr-adblock.urls > "$TMPD/urls.tmp" 2>/dev/null || true
+        mv "$TMPD/urls.tmp" /etc/jmr-adblock.urls
+    fi
+    sync
+    cnt="$(wc -l < /etc/dnsmasq.adblock.conf)"
+    echo "Deployed from browser ($cnt unique domain rules)" > /var/log/jmr-adblock.log
+    rm -rf "$TMPD"
+    ( /sbin/jmr-wifi dns-reload >/dev/null 2>&1 ) </dev/null >/dev/null 2>&1 &
+    emit_json "$(printf '{"ok":true,"rules":%d,"msg":"Deployed %d unique domain rules (reloading dnsmasq)..."}' "$cnt" "$cnt")"
 }
 
 cmd_dns_rule() {
@@ -683,8 +756,31 @@ cmd_dns_rule() {
         wl_del)
             dom="$(get_param domain)"
             printf '%s' "$dom" | grep -Eq '^[A-Za-z0-9._-]{3,128}$' || json_err "Invalid domain"
-            grep -vx "$dom" /etc/jmr-adblock.whitelist > /tmp/wl.tmp 2>/dev/null && mv /tmp/wl.tmp /etc/jmr-adblock.whitelist
+            if [ -f /etc/jmr-adblock.whitelist ]; then
+                grep -vx "$dom" /etc/jmr-adblock.whitelist > /tmp/wl.tmp 2>/dev/null || true
+                mv /tmp/wl.tmp /etc/jmr-adblock.whitelist
+            fi
             json_ok "Removed $dom from whitelist."
+            ;;
+        bl_url_add)
+            url="$(get_param url)"
+            valid_http_url "$url" || json_err "Invalid http(s) URL"
+            pgrep -f '/usr/sbin/jmr-adblock-update' >/dev/null 2>&1 && json_err "Blocklist update/merge already running"
+            touch /etc/jmr-adblock.urls
+            grep -Fqx "$url" /etc/jmr-adblock.urls 2>/dev/null || printf '%s\n' "$url" >> /etc/jmr-adblock.urls
+            ( /usr/sbin/jmr-adblock-update --merge-url "$url" >/var/log/jmr-adblock.log 2>&1 ) </dev/null >/dev/null 2>&1 &
+            json_ok "Saved link and auto-merging into blocklist..."
+            ;;
+        bl_url_del)
+            url="$(get_param url)"
+            [ -n "$url" ] || json_err "Missing URL"
+            pgrep -f '/usr/sbin/jmr-adblock-update' >/dev/null 2>&1 && json_err "Blocklist update/merge already running"
+            if [ -f /etc/jmr-adblock.urls ]; then
+                grep -Fvx "$url" /etc/jmr-adblock.urls > /tmp/blurls.tmp 2>/dev/null || true
+                mv /tmp/blurls.tmp /etc/jmr-adblock.urls
+            fi
+            ( /usr/sbin/jmr-adblock-update >/var/log/jmr-adblock.log 2>&1 ) </dev/null >/dev/null 2>&1 &
+            json_ok "Removed link and rebuilding blocklist..."
             ;;
         custom_save)
             body="$(get_param_ml rules)"
@@ -695,6 +791,7 @@ cmd_dns_rule() {
             json_ok "Custom DNS rules saved & applied."
             ;;
         update_lists)
+            pgrep -f '/usr/sbin/jmr-adblock-update' >/dev/null 2>&1 && json_err "Blocklist update/merge already running"
             ( /usr/sbin/jmr-adblock-update >/var/log/jmr-adblock.log 2>&1 ) </dev/null >/dev/null 2>&1 &
             json_ok "Adblock list update started in background."
             ;;
@@ -757,6 +854,9 @@ case "$OP" in
     home_status) cmd_home_status ;;
     dns_save)    cmd_dns_save ;;
     dns_rule)    cmd_dns_rule ;;
+    dns_export)  cmd_dns_export ;;
+    dns_fetch)   cmd_dns_fetch ;;
+    dns_deploy)  cmd_dns_deploy ;;
     wol_act)     cmd_wol_act ;;
     sys_reboot)  cmd_sys_reboot ;;
     *) json_err "Unknown operation '$OP'" ;;

@@ -350,54 +350,11 @@
         <div id="w_cli_box" style="margin-top:10px"></div>
       </div>
       <div><label>Upstream STA SSID</label><input id="wf_sta_ssid"></div>
-      <div><label>Upstream STA Password</label>
-        <div class="pw"><input id="wf_sta_pass" type="password"><button type="button"
-            onclick="tog('wf_sta_pass')">Show</button></div>
-      </div>
-      <div><label>STA Static IP (blank = DHCP)</label><input id="wf_sta_cidr" placeholder="e.g. 192.168.31.230/24">
-      </div>
+      <div><label>Upstream STA Password</label><div class="pw"><input id="wf_sta_pass" type="password"><button type="button" onclick="tog('wf_sta_pass')">Show</button></div></div>
+      <div><label>STA Static IP (blank = DHCP)</label><input id="wf_sta_cidr" placeholder="e.g. 192.168.31.230/24"></div>
       <div><label>STA Gateway (blank = auto .1)</label><input id="wf_sta_gw" placeholder="e.g. 192.168.31.1"></div>
       <div><label>Hotspot AP SSID</label><input id="wf_ap_ssid"></div>
-      <div><label>Hotspot AP Password (min 8)</label>
-        <div class="pw"><input id="wf_ap_pass" type="password"><button type="button"
-            onclick="tog('wf_ap_pass')">Show</button></div>
-      </div>
-      <div><label>AP Channel (1-13, AP mode)</label><input id="wf_ap_chan" type="number" min="1" max="13"></div>
-      <div><label>AP Subnet CIDR</label><input id="wf_ap_cidr"></div>
-  </div>
-  <div class="row">
-    <button class="pri" onclick="saveWifi(1)">Save &amp; Apply</button>
-    <button onclick="saveWifi(0)">Save Only</button>
-    <button onclick="actWifi('restart')">Restart Wi-Fi</button>
-    <button class="dan" onclick="actWifi('stop')">Stop Wi-Fi</button>
-    <button onclick="scanWifi()">Scan Nearby Wi-Fi</button>
-  </div>
-  <div id="w_scan_box"></div>
-  <pre id="w_log" style="display:none"></pre>
-  </div>
-  </section>
-
-  <div class="card">
-    <h2>Configuration</h2>
-    <div class="grid">
-      <div><label>Mode</label>
-        <select id="wf_mode">
-          <option value="repeater">Repeater (STA + AP)</option>
-          <option value="sta">STA Only (Client)</option>
-          <option value="ap">AP Only (Hotspot)</option>
-          <option value="off">Off</option>
-        </select>
-      </div>
-      <div><label>Upstream STA SSID</label><input id="wf_sta_ssid"></div>
-      <div><label>Upstream STA Password</label>
-        <div class="pw"><input id="wf_sta_pass" type="password"><button type="button"
-            onclick="tog('wf_sta_pass')">Show</button></div>
-      </div>
-      <div><label>Hotspot AP SSID</label><input id="wf_ap_ssid"></div>
-      <div><label>Hotspot AP Password (min 8)</label>
-        <div class="pw"><input id="wf_ap_pass" type="password"><button type="button"
-            onclick="tog('wf_ap_pass')">Show</button></div>
-      </div>
+      <div><label>Hotspot AP Password (min 8)</label><div class="pw"><input id="wf_ap_pass" type="password"><button type="button" onclick="tog('wf_ap_pass')">Show</button></div></div>
       <div><label>AP Channel (1-13, AP mode)</label><input id="wf_ap_chan" type="number" min="1" max="13"></div>
       <div><label>AP Subnet CIDR</label><input id="wf_ap_cidr"></div>
     </div>
@@ -411,142 +368,187 @@
     <div id="w_scan_box"></div>
     <pre id="w_log" style="display:none"></pre>
   </div>
-  </section>
+</section>
 
-  <!-- LTE -->
-  <section id="p_lte" class="panel">
-    <div class="card">
-      <h2>Cellular Status</h2>
-      <div class="kv">
-        <div class="kvi"><span>Modem (remoteproc0)</span><strong id="l_mod">-</strong></div>
-        <div class="kvi"><span>SIM Card</span><strong id="l_sim">-</strong></div>
-        <div class="kvi"><span>Registration / RAT</span><strong id="l_reg">-</strong></div>
-        <div class="kvi"><span>Signal (RSSI / RSRP / SNR)</span><strong id="l_sig">-</strong></div>
-        <div class="kvi"><span>Data (wwan0)</span><strong id="l_ip">-</strong></div>
-      </div>
-    </div>
-    <div class="card">
-      <h2>APN &amp; Controls</h2>
-      <div class="grid">
-        <div><label>APN ('auto' for SIM auto-detect, e.g. jionet, airtelgprs.com, www)</label><input id="lf_apn"
-            placeholder="auto"></div>
-      </div>
-      <div class="row">
-        <button class="pri" onclick="saveLte()">Save APN</button>
-        <button class="pri" onclick="actLte('up')">Connect LTE</button>
-        <button class="dan" onclick="actLte('down')">Disconnect LTE</button>
-        <button onclick="actLte('sim_on')">Power On SIM</button>
-        <button onclick="actLte('modem_start')">Start Modem</button>
-        <button class="dan" onclick="actLte('modem_stop')">Stop Modem</button>
-      </div>
-      <pre id="l_log" style="display:none"></pre>
-    </div>
-  </section>
-
-  <!-- BLUETOOTH -->
-  <section id="p_bt" class="panel">
-    <div class="card">
-      <h2>Adapter &amp; Audio Output</h2>
-      <div class="kv">
-        <div class="kvi"><span>Controller</span><strong id="b_ctrl">-</strong></div>
-        <div class="kvi"><span>State</span><strong id="b_state">-</strong></div>
-        <div class="kvi"><span>BlueALSA Sink</span><strong id="b_pcm">-</strong></div>
-        <div class="kvi"><span>Now Playing</span><strong id="b_play">-</strong></div>
-      </div>
-      <div class="row">
-        <button onclick="ctrlBt(btPowered?'power_off':'power_on')" id="b_pwr_btn" class="pri">Turn On
-          Bluetooth</button>
-        <button onclick="ctrlBt(btDisc?'disc_off':'disc_on')" id="b_disc_btn">Discoverable</button>
-        <button class="pri" onclick="scanBt('bredr')" id="b_sc1">Scan Audio (BR/EDR)</button>
-        <button onclick="scanBt('auto')" id="b_sc2">Scan All (Auto)</button>
-        <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="b_boot"
-            style="width:auto" onchange="ctrlBt(this.checked?'boot_on':'boot_off')"> Auto-on at Boot</label>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>Audio Player (/data)</h2>
-      <div class="row" style="margin-top:0">
-        <select id="ba_file" style="flex:1;min-width:180px"></select>
-        <button class="pri" onclick="audioAct('play')">Play</button>
-        <button class="dan" onclick="audioAct('stop')">Stop</button>
-      </div>
-      <div class="row">
-        <span style="font-size:12px;color:var(--mut)">Volume <b id="ba_vol_txt">-</b>/127</span>
-        <input id="ba_vol" type="range" min="0" max="127" value="127" style="flex:1;max-width:260px"
-          onchange="setVol(this.value)">
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>Bluetooth Devices</h2>
-      <div id="b_devs">Loading...</div>
-    </div>
-  </section>
-
-  <!-- HOME SERVER / PI-HOLE / CRON -->
-  <section id="p_home" class="panel">
-    <div class="card">
-      <h2>Pi-hole-lite DNS Adblocker <span id="hm_dm" class="chip"></span></h2>
-      <div class="kv">
-        <div class="kvi"><span>Total Queries</span><strong id="hm_qt">0</strong></div>
-        <div class="kvi"><span>Blocked (NXDOMAIN)</span><strong id="hm_qb">0</strong></div>
-        <div class="kvi"><span>Block Rate</span><strong id="hm_qp">0%</strong></div>
-        <div class="kvi"><span>Blocklist Rules</span><strong id="hm_qr">0</strong></div>
-      </div>
-      <div class="row">
-        <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_adb"
-            style="width:auto" onchange="saveDns()"> Adblock</label>
-        <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_lan"
-            style="width:auto" onchange="saveDns()"> LAN DNS (wlan0/usb0)</label>
-        <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_log"
-            style="width:auto" onchange="saveDns()"> Query Log</label>
-        <button class="pri" onclick="saveDns()">Save &amp; Reload DNS</button>
-        <button onclick="dnsAct('update_lists')">Update Blocklists</button>
-        <button onclick="dnsAct('clear_log')">Clear Log</button>
-        <button onclick="loadHome()">Refresh</button>
-      </div>
-      <div class="grid" style="margin-top:10px">
-        <div>
-          <label>Whitelist Domain (Unblock)</label>
-          <div class="row" style="margin-top:0">
-            <input id="hm_wl_in" placeholder="e.g. analytics.example.com" style="flex:1">
-            <button onclick="dnsAct('wl_add',{domain:$('hm_wl_in').value})">Allow</button>
+      <div class="card">
+        <h2>Configuration</h2>
+        <div class="grid">
+          <div><label>Mode</label>
+            <select id="wf_mode">
+              <option value="repeater">Repeater (STA + AP)</option>
+              <option value="sta">STA Only (Client)</option>
+              <option value="ap">AP Only (Hotspot)</option>
+              <option value="off">Off</option>
+            </select>
           </div>
-          <div id="hm_wl_box" style="margin-top:6px;font-size:12px"></div>
+          <div><label>Upstream STA SSID</label><input id="wf_sta_ssid"></div>
+          <div><label>Upstream STA Password</label>
+            <div class="pw"><input id="wf_sta_pass" type="password"><button type="button"
+                onclick="tog('wf_sta_pass')">Show</button></div>
+          </div>
+          <div><label>Hotspot AP SSID</label><input id="wf_ap_ssid"></div>
+          <div><label>Hotspot AP Password (min 8)</label>
+            <div class="pw"><input id="wf_ap_pass" type="password"><button type="button"
+                onclick="tog('wf_ap_pass')">Show</button></div>
+          </div>
+          <div><label>AP Channel (1-13, AP mode)</label><input id="wf_ap_chan" type="number" min="1" max="13"></div>
+          <div><label>AP Subnet CIDR</label><input id="wf_ap_cidr"></div>
         </div>
-        <div>
-          <label>Custom dnsmasq Rules (/etc/dnsmasq.custom.conf)</label>
-          <textarea id="hm_cust" rows="4"
-            style="width:100%;padding:7px;background:#0b1015;border:1px solid var(--line);border-radius:7px;color:var(--txt);font:12px monospace"></textarea>
-          <button class="sm" style="margin-top:4px" onclick="dnsAct('custom_save',{rules:$('hm_cust').value})">Save
-            Custom Rules</button>
+        <div class="row">
+          <button class="pri" onclick="saveWifi(1)">Save &amp; Apply</button>
+          <button onclick="saveWifi(0)">Save Only</button>
+          <button onclick="actWifi('restart')">Restart Wi-Fi</button>
+          <button class="dan" onclick="actWifi('stop')">Stop Wi-Fi</button>
+          <button onclick="scanWifi()">Scan Nearby Wi-Fi</button>
         </div>
+        <div id="w_scan_box"></div>
+        <pre id="w_log" style="display:none"></pre>
       </div>
-      <div id="hm_top" style="margin-top:10px"></div>
-      <pre id="hm_qlog" style="display:none;max-height:160px"></pre>
-    </div>
+    </section>
 
-    <div class="card">
-      <h2>Wake-on-LAN &amp; LAN Devices</h2>
-      <div class="grid">
-        <div><label>Device Name</label><input id="wl_name" placeholder="My Desktop"></div>
-        <div><label>MAC Address</label><input id="wl_mac" placeholder="aa:bb:cc:dd:ee:ff"></div>
-        <div><label>Interface</label><select id="wl_if">
-            <option value="wlan0">wlan0 (Home Wi-Fi)</option>
-            <option value="ap0">ap0 (Hotspot)</option>
-            <option value="usb0">usb0 (USB)</option>
-          </select></div>
+    <!-- LTE -->
+    <section id="p_lte" class="panel">
+      <div class="card">
+        <h2>Cellular Status</h2>
+        <div class="kv">
+          <div class="kvi"><span>Modem (remoteproc0)</span><strong id="l_mod">-</strong></div>
+          <div class="kvi"><span>SIM Card</span><strong id="l_sim">-</strong></div>
+          <div class="kvi"><span>Registration / RAT</span><strong id="l_reg">-</strong></div>
+          <div class="kvi"><span>Signal (RSSI / RSRP / SNR)</span><strong id="l_sig">-</strong></div>
+          <div class="kvi"><span>Data (wwan0)</span><strong id="l_ip">-</strong></div>
+        </div>
       </div>
-      <div class="row">
-        <button class="pri" onclick="wolAct('wake',{mac:$('wl_mac').value,iface:$('wl_if').value})">Wake Now</button>
-        <button onclick="wolAct('add',{name:$('wl_name').value,mac:$('wl_mac').value,iface:$('wl_if').value})">Save
-          Host</button>
+      <div class="card">
+        <h2>APN &amp; Controls</h2>
+        <div class="grid">
+          <div><label>APN ('auto' for SIM auto-detect, e.g. jionet, airtelgprs.com, www)</label><input id="lf_apn"
+              placeholder="auto"></div>
+        </div>
+        <div class="row">
+          <button class="pri" onclick="saveLte()">Save APN</button>
+          <button class="pri" onclick="actLte('up')">Connect LTE</button>
+          <button class="dan" onclick="actLte('down')">Disconnect LTE</button>
+          <button onclick="actLte('sim_on')">Power On SIM</button>
+          <button onclick="actLte('modem_start')">Start Modem</button>
+          <button class="dan" onclick="actLte('modem_stop')">Stop Modem</button>
+        </div>
+        <pre id="l_log" style="display:none"></pre>
       </div>
-      <div id="wl_saved" style="margin-top:8px"></div>
-      <div id="wl_neigh" style="margin-top:8px"></div>
-    </div>
-  </section>
+    </section>
+
+    <!-- BLUETOOTH -->
+    <section id="p_bt" class="panel">
+      <div class="card">
+        <h2>Adapter &amp; Audio Output</h2>
+        <div class="kv">
+          <div class="kvi"><span>Controller</span><strong id="b_ctrl">-</strong></div>
+          <div class="kvi"><span>State</span><strong id="b_state">-</strong></div>
+          <div class="kvi"><span>BlueALSA Sink</span><strong id="b_pcm">-</strong></div>
+          <div class="kvi"><span>Now Playing</span><strong id="b_play">-</strong></div>
+        </div>
+        <div class="row">
+          <button onclick="ctrlBt(btPowered?'power_off':'power_on')" id="b_pwr_btn" class="pri">Turn On
+            Bluetooth</button>
+          <button onclick="ctrlBt(btDisc?'disc_off':'disc_on')" id="b_disc_btn">Discoverable</button>
+          <button class="pri" onclick="scanBt('bredr')" id="b_sc1">Scan Audio (BR/EDR)</button>
+          <button onclick="scanBt('auto')" id="b_sc2">Scan All (Auto)</button>
+          <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="b_boot"
+              style="width:auto" onchange="ctrlBt(this.checked?'boot_on':'boot_off')"> Auto-on at Boot</label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Audio Player (/data)</h2>
+        <div class="row" style="margin-top:0">
+          <select id="ba_file" style="flex:1;min-width:180px"></select>
+          <button class="pri" onclick="audioAct('play')">Play</button>
+          <button class="dan" onclick="audioAct('stop')">Stop</button>
+        </div>
+        <div class="row">
+          <span style="font-size:12px;color:var(--mut)">Volume <b id="ba_vol_txt">-</b>/127</span>
+          <input id="ba_vol" type="range" min="0" max="127" value="127" style="flex:1;max-width:260px"
+            onchange="setVol(this.value)">
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Bluetooth Devices</h2>
+        <div id="b_devs">Loading...</div>
+      </div>
+    </section>
+
+    <!-- HOME SERVER / PI-HOLE / CRON -->
+    <section id="p_home" class="panel">
+      <div class="card">
+        <h2>Pi-hole-lite DNS Adblocker <span id="hm_dm" class="chip"></span></h2>
+        <div class="kv">
+          <div class="kvi"><span>Total Queries</span><strong id="hm_qt">0</strong></div>
+          <div class="kvi"><span>Blocked (NXDOMAIN)</span><strong id="hm_qb">0</strong></div>
+          <div class="kvi"><span>Block Rate</span><strong id="hm_qp">0%</strong></div>
+          <div class="kvi"><span>Blocklist Rules</span><strong id="hm_qr">0</strong></div>
+        </div>
+        <div class="row">
+          <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_adb"
+              style="width:auto" onchange="saveDns()"> Adblock</label>
+          <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_lan"
+              style="width:auto" onchange="saveDns()"> LAN DNS (wlan0/usb0)</label>
+          <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_log"
+              style="width:auto" onchange="saveDns()"> Query Log</label>
+          <button class="pri" onclick="saveDns()">Save &amp; Reload DNS</button>
+          <button onclick="browserRebuild()">Update Blocklists</button>
+          <button onclick="dnsAct('clear_log')">Clear Log</button>
+          <button onclick="loadHome()">Refresh</button>
+        </div>
+        <div id="hm_upd" style="margin-top:6px;font-size:12px;color:var(--mut)"></div>
+        <div style="margin-top:10px">
+          <label>Blacklist Link (Browser Download &amp; Auto-Merge, No Duplicates — Hosts / Adblock / Dnsmasq / Domains / .gz)</label>
+          <div class="row" style="margin-top:0">
+            <input id="hm_bl_url" placeholder="https://example.com/blacklist.txt" style="flex:1">
+            <button class="pri" onclick="browserAddMerge()">Add &amp; Merge</button>
+          </div>
+          <div id="hm_bl_urls" style="margin-top:6px;font-size:12px"></div>
+        </div>
+        <div class="grid" style="margin-top:10px">
+          <div>
+            <label>Whitelist Domain (Unblock)</label>
+            <div class="row" style="margin-top:0">
+              <input id="hm_wl_in" placeholder="e.g. analytics.example.com" style="flex:1">
+              <button onclick="dnsAct('wl_add',{domain:$('hm_wl_in').value})">Allow</button>
+            </div>
+            <div id="hm_wl_box" style="margin-top:6px;font-size:12px"></div>
+          </div>
+          <div>
+            <label>Custom dnsmasq Rules (/etc/dnsmasq.custom.conf)</label>
+            <textarea id="hm_cust" rows="4"
+              style="width:100%;padding:7px;background:#0b1015;border:1px solid var(--line);border-radius:7px;color:var(--txt);font:12px monospace"></textarea>
+            <button class="sm" style="margin-top:4px" onclick="dnsAct('custom_save',{rules:$('hm_cust').value})">Save
+              Custom Rules</button>
+          </div>
+        </div>
+        <div id="hm_top" style="margin-top:10px"></div>
+        <pre id="hm_qlog" style="display:none;max-height:160px"></pre>
+      </div>
+
+      <div class="card">
+        <h2>Wake-on-LAN &amp; LAN Devices</h2>
+        <div class="grid">
+          <div><label>Device Name</label><input id="wl_name" placeholder="My Desktop"></div>
+          <div><label>MAC Address</label><input id="wl_mac" placeholder="aa:bb:cc:dd:ee:ff"></div>
+          <div><label>Interface</label><select id="wl_if">
+              <option value="wlan0">wlan0 (Home Wi-Fi)</option>
+              <option value="ap0">ap0 (Hotspot)</option>
+              <option value="usb0">usb0 (USB)</option>
+            </select></div>
+        </div>
+        <div class="row">
+          <button class="pri" onclick="wolAct('wake',{mac:$('wl_mac').value,iface:$('wl_if').value})">Wake Now</button>
+          <button onclick="wolAct('add',{name:$('wl_name').value,mac:$('wl_mac').value,iface:$('wl_if').value})">Save
+            Host</button>
+        </div>
+        <div id="wl_saved" style="margin-top:8px"></div>
+        <div id="wl_neigh" style="margin-top:8px"></div>
+      </div>
+    </section>
   </div>
   <div id="toast"></div>
 
@@ -589,23 +591,23 @@
         if (S.led_mode && document.activeElement !== $('c_led')) $('c_led').value = S.led_mode;
         if (S.led_sum) $('c_led').parentElement.title = S.led_sum;
 
-        // Wi-Fi
-        $('w_mode_tag').textContent = 'Config: ' + W.cfg_mode;
-        const staOk = W.sta_state === 'COMPLETED';
-        $('w_sta').innerHTML = `<span class="dot ${staOk ? 'ok' : 'warn'}"></span>${esc(W.sta_ssid || 'Disconnected')} (${esc(W.sta_state || 'down')})`;
-        $('w_sta_ip').textContent = (W.sta_ip || '-') + (W.sta_sig ? ' | ' + W.sta_sig : '') + (W.sta_freq ? ' @ ' + W.sta_freq + 'MHz' : '');
-        $('w_ap').innerHTML = `<span class="dot ${W.ap_if ? 'ok' : 'bad'}"></span>${esc(W.ap_ssid || 'Inactive')} ${W.ap_if ? '(' + esc(W.ap_if) + ')' : ''}`;
-        $('w_ap_ip').textContent = (W.ap_ip || '-') + (W.ap_chan ? ' | Ch ' + W.ap_chan : '');
-        fillForm('wf_mode', W.cfg_mode);
-        fillForm('wf_sta_ssid', W.cfg_sta_ssid); fillForm('wf_sta_pass', W.cfg_sta_pass);
-        fillForm('wf_sta_cidr', W.cfg_sta_cidr); fillForm('wf_sta_gw', W.cfg_sta_gw);
-        fillForm('wf_ap_ssid', W.cfg_ap_ssid); fillForm('wf_ap_pass', W.cfg_ap_pass);
-        fillForm('wf_ap_chan', W.cfg_ap_chan); fillForm('wf_ap_cidr', W.cfg_ap_cidr);
-        if (W.clients && W.clients.length) {
-          $('w_cli_box').innerHTML = '<b>Connected AP Clients (' + W.clients.length + ')</b><table><tr><th>Name</th><th>IP</th><th>MAC</th></tr>' +
-            W.clients.map(c => `<tr><td>${esc(c.name || '-')}</td><td>${esc(c.ip || '-')}</td><td>${esc(c.mac)}</td></tr>`).join('') + '</table>';
-        } else $('w_cli_box').innerHTML = '<span style="font-size:12px;color:var(--mut)">No AP clients connected</span>';
-        if (W.log) { $('w_log').style.display = 'block'; $('w_log').textContent = W.log }
+    // Wi-Fi
+    $('w_mode_tag').textContent='Config: '+W.cfg_mode;
+    const staOk=W.sta_state==='COMPLETED';
+    $('w_sta').innerHTML=`<span class="dot ${staOk?'ok':'warn'}"></span>${esc(W.sta_ssid||'Disconnected')} (${esc(W.sta_state||'down')})`;
+    $('w_sta_ip').textContent=(W.sta_ip||'-')+(W.sta_sig?' | '+W.sta_sig:'')+(W.sta_freq?' @ '+W.sta_freq+'MHz':'');
+    $('w_ap').innerHTML=`<span class="dot ${W.ap_if?'ok':'bad'}"></span>${esc(W.ap_ssid||'Inactive')} ${W.ap_if?'('+esc(W.ap_if)+')':''}`;
+    $('w_ap_ip').textContent=(W.ap_ip||'-')+(W.ap_chan?' | Ch '+W.ap_chan:'');
+    fillForm('wf_mode',W.cfg_mode);
+    fillForm('wf_sta_ssid',W.cfg_sta_ssid); fillForm('wf_sta_pass',W.cfg_sta_pass);
+    fillForm('wf_sta_cidr',W.cfg_sta_cidr); fillForm('wf_sta_gw',W.cfg_sta_gw);
+    fillForm('wf_ap_ssid',W.cfg_ap_ssid); fillForm('wf_ap_pass',W.cfg_ap_pass);
+    fillForm('wf_ap_chan',W.cfg_ap_chan); fillForm('wf_ap_cidr',W.cfg_ap_cidr);
+    if(W.clients&&W.clients.length){
+      $('w_cli_box').innerHTML='<b>Connected AP Clients ('+W.clients.length+')</b><table><tr><th>Name</th><th>IP</th><th>MAC</th></tr>'+
+        W.clients.map(c=>`<tr><td>${esc(c.name||'-')}</td><td>${esc(c.ip||'-')}</td><td>${esc(c.mac)}</td></tr>`).join('')+'</table>';
+    }else $('w_cli_box').innerHTML='<span style="font-size:12px;color:var(--mut)">No AP clients connected</span>';
+    if(W.log){$('w_log').style.display='block';$('w_log').textContent=W.log}
 
         // LTE
         $('l_mod').innerHTML = `<span class="dot ${L.modem === 'running' ? 'ok' : 'bad'}"></span>${esc(L.modem)}`;
@@ -654,40 +656,40 @@
       } catch (e) { toast('Status error: ' + e.message, 1) }
     }
 
-    async function runAction(op, data, afterDelay) {
-      toast('Working...');
-      const r = await api(op, data);
-      if (!r.ok) { toast(r.error || 'Action failed', 1); return }
-      toast(r.msg || 'Done');
-      setTimeout(loadStatus, afterDelay || 600);
-    }
-    function saveWifi(apply) {
-      runAction('wifi_save', {
-        mode: $('wf_mode').value, sta_ssid: $('wf_sta_ssid').value, sta_pass: $('wf_sta_pass').value,
-        sta_cidr: $('wf_sta_cidr').value, sta_gw: $('wf_sta_gw').value,
-        ap_ssid: $('wf_ap_ssid').value, ap_pass: $('wf_ap_pass').value,
-        ap_chan: $('wf_ap_chan').value, ap_cidr: $('wf_ap_cidr').value, apply: apply
-      }, apply ? 4000 : 500);
-    }
-    function actWifi(a) { runAction('wifi_act', { act: a }, 3500) }
-    async function scanWifi() {
-      $('w_scan_box').innerHTML = '<div style="margin-top:8px;color:var(--mut)">Scanning...</div>';
-      const r = await api('wifi_scan');
-      if (!r.ok) { $('w_scan_box').innerHTML = ''; toast(r.error || 'Scan failed', 1); return }
-      const nets = (r.nets || []).sort((a, b) => b.sig - a.sig);
-      if (!nets.length) { $('w_scan_box').innerHTML = '<div style="margin-top:8px;color:var(--mut)">No networks found.</div>'; return }
-      $('w_scan_box').innerHTML = '<table><tr><th>SSID (click to select)</th><th>Signal</th><th>Ch</th><th>Sec</th></tr>' +
-        nets.map(n => `<tr class="pick" data-s="${esc(n.ssid)}" onclick="$('wf_sta_ssid').value=this.dataset.s;toast('Selected '+this.dataset.s)">
-      <td><b>${esc(n.ssid)}</b></td><td>${n.sig} dBm</td><td>${n.chan}</td><td>${esc(n.sec)}</td></tr>`).join('') + '</table>';
-    }
-    function saveLte() { runAction('lte_save', { apn: $('lf_apn').value }, 400) }
-    function actLte(a) { runAction('lte_act', { act: a }, a === 'down' || a === 'modem_stop' ? 800 : 3500) }
-    function ctrlBt(a) { runAction('bt_ctrl', { act: a }, a === 'power_on' ? 1500 : 600) }
-    function scanBt(t) { toast('Scanning Bluetooth 5s...'); runAction('bt_scan', { transport: t }, 500) }
-    function devBt(m, a) { runAction('bt_dev', { mac: m, act: a }, 800) }
-    function audioAct(a) { runAction('audio_act', { act: a, file: $('ba_file').value }, 1000) }
-    function setVol(v) { $('ba_vol_txt').textContent = v; runAction('audio_act', { act: 'vol', val: v }, 300) }
-    function setLed(m) { runAction('led_save', { mode: m }, 4200) }
+async function runAction(op,data,afterDelay){
+  toast('Working...');
+  const r=await api(op,data);
+  if(!r.ok){toast(r.error||'Action failed',1);return}
+  toast(r.msg||'Done');
+  setTimeout(loadStatus,afterDelay||600);
+}
+function saveWifi(apply){
+  runAction('wifi_save',{
+    mode:$('wf_mode').value, sta_ssid:$('wf_sta_ssid').value, sta_pass:$('wf_sta_pass').value,
+    sta_cidr:$('wf_sta_cidr').value, sta_gw:$('wf_sta_gw').value,
+    ap_ssid:$('wf_ap_ssid').value, ap_pass:$('wf_ap_pass').value,
+    ap_chan:$('wf_ap_chan').value, ap_cidr:$('wf_ap_cidr').value, apply:apply
+  }, apply?4000:500);
+}
+function actWifi(a){runAction('wifi_act',{act:a},3500)}
+async function scanWifi(){
+  $('w_scan_box').innerHTML='<div style="margin-top:8px;color:var(--mut)">Scanning...</div>';
+  const r=await api('wifi_scan');
+  if(!r.ok){$('w_scan_box').innerHTML='';toast(r.error||'Scan failed',1);return}
+  const nets=(r.nets||[]).sort((a,b)=>b.sig-a.sig);
+  if(!nets.length){$('w_scan_box').innerHTML='<div style="margin-top:8px;color:var(--mut)">No networks found.</div>';return}
+  $('w_scan_box').innerHTML='<table><tr><th>SSID (click to select)</th><th>Signal</th><th>Ch</th><th>Sec</th></tr>'+
+    nets.map(n=>`<tr class="pick" data-s="${esc(n.ssid)}" onclick="$('wf_sta_ssid').value=this.dataset.s;toast('Selected '+this.dataset.s)">
+      <td><b>${esc(n.ssid)}</b></td><td>${n.sig} dBm</td><td>${n.chan}</td><td>${esc(n.sec)}</td></tr>`).join('')+'</table>';
+}
+function saveLte(){runAction('lte_save',{apn:$('lf_apn').value},400)}
+function actLte(a){runAction('lte_act',{act:a},a==='down'||a==='modem_stop'?800:3500)}
+function ctrlBt(a){runAction('bt_ctrl',{act:a},a==='power_on'?1500:600)}
+function scanBt(t){toast('Scanning Bluetooth 5s...');runAction('bt_scan',{transport:t},500)}
+function devBt(m,a){runAction('bt_dev',{mac:m,act:a},800)}
+function audioAct(a){runAction('audio_act',{act:a,file:$('ba_file').value},1000)}
+function setVol(v){$('ba_vol_txt').textContent=v;runAction('audio_act',{act:'vol',val:v},300)}
+function setLed(m){runAction('led_save',{mode:m},4200)}
 
     async function loadHome() {
       try {
@@ -699,6 +701,15 @@
         $('hm_qp').textContent = D.pct + '%'; $('hm_qr').textContent = D.rules.toLocaleString();
         $('hm_adb').checked = !!D.adblock; $('hm_lan').checked = !!D.lan; $('hm_log').checked = !!D.log;
         fillForm('hm_cust', D.custom);
+        clearTimeout(window._hmUpdT);
+        if (D.upd) {
+          $('hm_upd').textContent = 'Merging / updating blocklist in background...';
+          window._hmUpdT = setTimeout(loadHome, 2500);
+        } else {
+          $('hm_upd').textContent = D.upd_log ? ('Last update: ' + D.upd_log) : '';
+        }
+        $('hm_bl_urls').innerHTML = (D.bl_urls || []).map(u => `<div class="row" style="margin:3px 0;justify-content:space-between;background:#0b1015;padding:4px 8px;border:1px solid var(--line);border-radius:6px"><span style="word-break:break-all;font-family:monospace">${esc(u)}</span><button class="sm dan" data-u="${esc(u)}" onclick="browserDelUrl(this.dataset.u)">Remove</button></div>`).join('') || '<span style="color:var(--mut)">No custom blacklist links added</span>';
+        window._hmDns = D;
         $('hm_wl_box').innerHTML = D.whitelist.map(x => `<span class="chip" style="margin:2px;display:inline-block">${esc(x)} <a href="#" onclick="dnsAct('wl_del',{domain:'${esc(x)}'});return false" style="color:var(--bad);text-decoration:none;margin-left:4px">x</a></span>`).join('') || '<span style="color:var(--mut)">No custom whitelist entries</span>';
         $('hm_top').innerHTML = D.top.length ? '<b>Top Blocked Domains</b><table><tr><th>Domain</th><th>Hits</th><th>Action</th></tr>' + D.top.map(t => `<tr><td>${esc(t.d)}</td><td>${t.n}</td><td><button class="sm" onclick="dnsAct('wl_add',{domain:'${esc(t.d)}'})">Whitelist</button></td></tr>`).join('') + '</table>' : '';
         if (D.recent && D.recent.length) { $('hm_qlog').style.display = 'block'; $('hm_qlog').textContent = D.recent.join('\n') } else $('hm_qlog').style.display = 'none';
@@ -709,6 +720,206 @@
     }
     async function saveDns() { toast('Reloading dnsmasq (~6s)...'); const r = await api('dns_save', { adblock: $('hm_adb').checked ? 1 : 0, lan: $('hm_lan').checked ? 1 : 0, log: $('hm_log').checked ? 1 : 0 }); toast(r.ok ? r.msg : r.error, !r.ok); setTimeout(loadHome, 1500) }
     async function dnsAct(a, p) { const r = await api('dns_rule', Object.assign({ act: a }, p || {})); toast(r.ok ? r.msg : r.error, !r.ok); if (a === 'wl_add') $('hm_wl_in').value = ''; setTimeout(loadHome, 400) }
+    const DEFAULT_BL_URLS = [
+      'https://raw.githubusercontent.com/StevenBlack/hosts/refs/heads/master/alternates/fakenews-gambling-porn-social/hosts',
+      'https://raw.githubusercontent.com/ph00lt0/blocklist/master/blocklist.txt',
+      'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/ultimate.txt',
+      'https://cdn.jsdelivr.net/gh/sjhgvr/oisd@main/abp_big.txt'
+    ];
+    const BL_SKIP = new Set(['localhost', 'localhost.localdomain', 'local', 'broadcasthost', 'ip6-localhost', 'ip6-loopback', 'ip6-localnet', 'ip6-mcastprefix', 'ip6-allnodes', 'ip6-allrouters', 'ip6-allhosts']);
+    function blStat(msg) { $('hm_upd').textContent = msg }
+    function addBlDom(seen, raw) {
+      let s = raw.toLowerCase().replace(/^[*.]+/, '').replace(/\.+$/, '');
+      if (!s || BL_SKIP.has(s) || s.includes('..') || s.includes('.-') || s.includes('-.')) return;
+      if (s[0] === '-' || s[s.length - 1] === '-') return;
+      if (/^\d+\.\d+\.\d+\.\d+$/.test(s)) return;
+      if (/^[a-z0-9.-]+\.[a-z0-9-]+$/.test(s)) seen.add(s);
+    }
+    function parseBlText(txt, seen, ex, bad) {
+      let pos = 0, len = txt.length;
+      while (pos < len) {
+        let nl = txt.indexOf('\n', pos);
+        if (nl < 0) nl = len;
+        let line = txt.slice(pos, nl).trim();
+        pos = nl + 1;
+        if (!line) continue;
+        if (line.startsWith('local=/') && line.endsWith('/') && line.indexOf('/', 7) === line.length - 1) {
+          addBlDom(seen, line.slice(7, -1));
+          continue;
+        }
+        const c1 = line[0];
+        if (c1 === '#' || c1 === '!' || c1 === '[' || c1 === '/') continue;
+        if (c1 === '|') {
+          if (line.startsWith('||')) {
+            let r = line.slice(2);
+            const bf = r.indexOf('$badfilter');
+            if (bf >= 0) {
+              r = r.slice(0, bf);
+              if (r.endsWith('^')) {
+                const d = r.slice(0, -1).toLowerCase().replace(/^[*.]+/, '').replace(/\.+$/, '');
+                if (d) bad.add(d);
+              }
+              continue;
+            }
+            r = r.replace(/\$(important|all|popup|document)$/, '');
+            if (r.endsWith('^') && !r.includes('$') && !r.includes('/')) {
+              const d = r.slice(0, -1);
+              if (!d.includes('*') || d.startsWith('*.')) addBlDom(seen, d);
+            }
+          }
+          continue;
+        }
+        if (c1 === '@') {
+          if (line.startsWith('@@||')) {
+            let r = line.slice(4).replace(/\$important$/, '');
+            if (r.endsWith('^') && !r.includes('$') && !r.includes('/')) {
+              const d = r.slice(0, -1).toLowerCase().replace(/\.+$/, '');
+              if (/^[a-z0-9.-]+\.[a-z0-9-]+$/.test(d)) ex.add(d);
+            }
+          }
+          continue;
+        }
+        if (line.includes('##') || line.includes('#@#') || line.includes('#?#')) continue;
+        if (c1 === 'l' || c1 === 's' || c1 === 'a') {
+          const m = line.match(/^(?:local|server|address)=\/([^/]+)\/(.*)$/);
+          if (m) {
+            const tgt = m[2].replace(/\s*#.*$/, '').trim();
+            if (tgt === '' || tgt === '#' || tgt === '0.0.0.0' || tgt === '127.0.0.1' || tgt === '::' || tgt === '::0' || tgt === '::1') addBlDom(seen, m[1]);
+            continue;
+          }
+          if (line.startsWith('local-zone:')) {
+            const uz = line.replace(/^local-zone:\s*"?/, '').replace(/["\s].*$/, '');
+            addBlDom(seen, uz);
+            continue;
+          }
+        }
+        if (c1 === 'h' && /^https?:\/\/[^/\s]+\/?(?:\s*(?:#.*)?)?$/.test(line)) {
+          const h = line.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:\d+$/, '');
+          addBlDom(seen, h);
+          continue;
+        }
+        const ci = line.search(/[#!]/)
+        if (ci >= 0) line = line.slice(0, ci).trim();
+        if (!line) continue;
+        const p = line.split(/\s+/);
+        if (p.length >= 2 && (p[0] === '0.0.0.0' || p[0] === '127.0.0.1' || p[0] === '::' || p[0] === '::0' || p[0] === '::1')) {
+          for (let i = 1; i < p.length; i++) addBlDom(seen, p[i]);
+        } else if (p.length === 1) {
+          addBlDom(seen, p[0]);
+        }
+      }
+    }
+    async function fetchBlText(url, allowProxy) {
+      let buf = null;
+      try {
+        const r = await fetch(url);
+        if (r.ok) buf = await r.arrayBuffer();
+      } catch (e) { }
+      if (!buf && allowProxy) {
+        const r2 = await fetch('/cgi-bin/api.sh?op=dns_fetch&url=' + encodeURIComponent(url));
+        if (!r2.ok) throw new Error('HTTP ' + r2.status + ' for ' + url);
+        buf = await r2.arrayBuffer();
+        const head = new TextDecoder().decode(buf.slice(0, 64));
+        if (head.startsWith('{"ok":false')) {
+          const j = JSON.parse(new TextDecoder().decode(buf));
+          throw new Error(j.error || 'Fetch failed');
+        }
+      }
+      if (!buf || !buf.byteLength) throw new Error('Empty response: ' + url);
+      const u8 = new Uint8Array(buf);
+      if (u8[0] === 0x1f && u8[1] === 0x8b && 'DecompressionStream' in window) {
+        return await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+      }
+      return new TextDecoder().decode(u8);
+    }
+    function buildBlConf(seen, ex, bad, wl) {
+      for (const d of bad) seen.delete(d);
+      for (const d of ex) seen.delete(d);
+      for (const d of (wl || [])) seen.delete(String(d).toLowerCase());
+      const keep = [];
+      for (const d of seen) {
+        let cov = false, tmp = d, i = tmp.indexOf('.');
+        while (i > 0) {
+          tmp = tmp.slice(i + 1);
+          if (!tmp.includes('.')) break;
+          if (seen.has(tmp)) { cov = true; break; }
+          i = tmp.indexOf('.');
+        }
+        if (!cov) keep.push(d);
+      }
+      keep.sort();
+      return { cnt: keep.length, text: keep.map(d => 'local=/' + d + '/\n').join('') };
+    }
+    async function deployBlConf(confText, qp) {
+      blStat('Compressing & deploying to JMR540...');
+      let body = new Blob([confText], { type: 'text/plain' });
+      if ('CompressionStream' in window) {
+        body = await new Response(body.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+      }
+      const q = new URLSearchParams(Object.assign({ op: 'dns_deploy' }, qp || {})).toString();
+      const r = await fetch('/cgi-bin/api.sh?' + q, { method: 'POST', body });
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.error || 'Deploy failed');
+      toast(j.msg);
+      loadHome();
+      setTimeout(loadHome, 11000);
+    }
+    async function browserAddMerge() {
+      const url = $('hm_bl_url').value.trim();
+      if (!/^https?:\/\/\S+$/.test(url)) { toast('Enter a valid http(s) URL', 1); return }
+      if (window._hmBusy) { toast('Merge already in progress', 1); return }
+      window._hmBusy = 1;
+      try {
+        const wl = (window._hmDns && window._hmDns.whitelist) || [];
+        const seen = new Set(), ex = new Set(), bad = new Set();
+        blStat('Downloading existing list & new link in browser...');
+        const [curTxt, newTxt] = await Promise.all([
+          fetchBlText('/cgi-bin/api.sh?op=dns_export', false).catch(() => ''),
+          fetchBlText(url, true)
+        ]);
+        blStat('Parsing & deduplicating in browser...');
+        if (curTxt) parseBlText(curTxt, seen, ex, bad);
+        const before = seen.size;
+        parseBlText(newTxt, seen, ex, bad);
+        const { cnt, text } = buildBlConf(seen, ex, bad, wl);
+        if (!cnt) throw new Error('Merged list has 0 valid domains');
+        blStat(`Merged (${cnt.toLocaleString()} unique, +${Math.max(0, cnt - before)} new). Uploading...`);
+        await deployBlConf(text, { add_url: url });
+        $('hm_bl_url').value = '';
+      } catch (e) {
+        blStat('Error: ' + e.message);
+        toast(e.message, 1);
+      } finally { window._hmBusy = 0 }
+    }
+    async function browserRebuild(delUrl) {
+      if (window._hmBusy) { toast('Update already in progress', 1); return }
+      window._hmBusy = 1;
+      try {
+        if (!window._hmDns) await loadHome();
+        const D = window._hmDns || {};
+        const custom = (D.bl_urls || []).filter(u => u !== delUrl);
+        const urls = DEFAULT_BL_URLS.concat(custom);
+        const seen = new Set(), ex = new Set(), bad = new Set();
+        for (let i = 0; i < urls.length; i++) {
+          blStat(`Browser downloading list ${i + 1}/${urls.length}...`);
+          try {
+            const txt = await fetchBlText(urls[i], true);
+            parseBlText(txt, seen, ex, bad);
+          } catch (err) {
+            if (i < DEFAULT_BL_URLS.length) throw err;
+            toast('Skipped unreachable link: ' + urls[i], 1);
+          }
+        }
+        blStat('Deduplicating & collapsing subdomains in browser...');
+        const { cnt, text } = buildBlConf(seen, ex, bad, D.whitelist || []);
+        if (!cnt) throw new Error('Built list is empty');
+        await deployBlConf(text, delUrl ? { del_url: delUrl } : {});
+      } catch (e) {
+        blStat('Error: ' + e.message);
+        toast(e.message, 1);
+      } finally { window._hmBusy = 0 }
+    }
+    function browserDelUrl(u) { browserRebuild(u) }
     async function wolAct(a, p) { const r = await api('wol_act', Object.assign({ act: a }, p || {})); toast(r.ok ? r.msg : r.error, !r.ok); if (a !== 'wake') loadHome() }
     async function sysReboot() { if (!confirm('Reboot JMR540 now?')) return; const r = await api('sys_reboot', { act: '1' }); toast(r.ok ? (r.msg || 'Rebooting...') : r.error, !r.ok) }
 

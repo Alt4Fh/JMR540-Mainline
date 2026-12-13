@@ -4,6 +4,7 @@ set -e
 OUT="/etc/dnsmasq.adblock.conf"
 [ -d /data ] && TMPDIR="/data/.jmr-adblock.$$" || TMPDIR="/tmp/jmr-adblock.$$"
 WHITELIST="/etc/jmr-adblock.whitelist"
+CUSTOM_URLS="/etc/jmr-adblock.urls"
 mkdir -p "$TMPDIR"
 trap 'rm -rf "$TMPDIR"' EXIT
 
@@ -11,17 +12,36 @@ URLS="
 https://raw.githubusercontent.com/StevenBlack/hosts/refs/heads/master/alternates/fakenews-gambling-porn-social/hosts
 https://raw.githubusercontent.com/ph00lt0/blocklist/master/blocklist.txt
 https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/ultimate.txt
-https://big.oisd.nl/
+https://cdn.jsdelivr.net/gh/sjhgvr/oisd@main/abp_big.txt
 "
 
-echo "Downloading blocklists..."
-idx=0
-for u in $URLS; do
-    idx=$((idx + 1))
-    wget -q -T 30 -O "$TMPDIR/src_$idx" "$u"
-done
+fetch_url() {
+    local u="$1" dst="$2"
+    wget -q -T 30 -U "JMR540-Adblock/1.0" -O "$dst.raw" "$u" || return 1
+    [ -s "$dst.raw" ] || { rm -f "$dst.raw"; return 1; }
+    if head -c 2 "$dst.raw" 2>/dev/null | od -An -tx1 | grep -q "1f *8b"; then
+        gzip -dc "$dst.raw" > "$dst" 2>/dev/null || { rm -f "$dst.raw"; return 1; }
+        rm -f "$dst.raw"
+    else
+        mv "$dst.raw" "$dst"
+    fi
+    [ -s "$dst" ]
+}
 
-cat "$TMPDIR"/src_* | awk -v wl="$WHITELIST" '
+parse_to_conf() {
+    local src_files="$1" out_conf="$2" ex_conf="${3:-}"
+    # shellcheck disable=SC2086
+    cat $src_files | awk -v wl="$WHITELIST" -v exf="$ex_conf" '
+function add_dom(s) {
+    s = tolower(s)
+    sub(/^[*.]+/, "", s)
+    sub(/\.+$/, "", s)
+    if (s == "" || (s in skip)) return
+    if (index(s, "..") > 0 || index(s, ".-") > 0 || index(s, "-.") > 0) return
+    if (substr(s, 1, 1) == "-" || substr(s, length(s), 1) == "-") return
+    if (s ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) return
+    if (s ~ /^[a-z0-9.-]+\.[a-z0-9-]+$/) seen[s] = 1
+}
 BEGIN {
     skip["localhost"] = 1
     skip["localhost.localdomain"] = 1
@@ -46,47 +66,99 @@ BEGIN {
 {
     gsub(/\r/, "", $0)
     gsub(/^[ \t]+|[ \t]+$/, "", $0)
-    if ($0 == "" || substr($0, 1, 1) ~ /^[#!\[]/) next
-    if (substr($0, 1, 4) == "@@||") {
-        rest = substr($0, 5)
-        if (substr(rest, length(rest), 1) == "^" && index(rest, "$") == 0) {
-            d = tolower(substr(rest, 1, length(rest) - 1))
-            if (d ~ /^[a-z0-9.-]+\.[a-z0-9-]+$/) ex[d] = 1
+    if ($0 == "") next
+    c1 = substr($0, 1, 1)
+    if (c1 == "#" || c1 == "!" || c1 == "[" || c1 == "/") next
+
+    # Adblock / AdGuard domain rules (fast prefix dispatch)
+    if (c1 == "|") {
+        if (substr($0, 1, 2) == "||") {
+            rest = substr($0, 3)
+            if (index(rest, "$badfilter") > 0) {
+                sub(/\$.*$/, "", rest)
+                if (substr(rest, length(rest), 1) == "^") {
+                    d = tolower(substr(rest, 1, length(rest) - 1))
+                    sub(/^[*.]+/, "", d); sub(/\.+$/, "", d)
+                    bad[d] = 1
+                }
+                next
+            }
+            if (index(rest, "$") > 0) sub(/\$(important|all|popup|document)$/, "", rest)
+            if (substr(rest, length(rest), 1) == "^" && index(rest, "$") == 0 && index(rest, "/") == 0) {
+                d = substr(rest, 1, length(rest) - 1)
+                if (index(d, "*") == 0 || substr(d, 1, 2) == "*.") add_dom(d)
+            }
         }
         next
     }
-    if (substr($0, 1, 2) == "||") {
-        rest = substr($0, 3)
-        if (index(rest, "$badfilter") > 0) {
-            sub(/\$.*$/, "", rest)
-            if (substr(rest, length(rest), 1) == "^") {
-                bad[tolower(substr(rest, 1, length(rest) - 1))] = 1
+
+    # Adblock exceptions (unconditional / $important only)
+    if (c1 == "@") {
+        if (substr($0, 1, 4) == "@@||") {
+            rest = substr($0, 5)
+            if (index(rest, "$") > 0) sub(/\$important$/, "", rest)
+            if (substr(rest, length(rest), 1) == "^" && index(rest, "$") == 0 && index(rest, "/") == 0) {
+                d = tolower(substr(rest, 1, length(rest) - 1))
+                sub(/\.+$/, "", d)
+                if (d ~ /^[a-z0-9.-]+\.[a-z0-9-]+$/) ex[d] = 1
+            }
+        }
+        next
+    }
+
+    if (index($0, "##") > 0 || index($0, "#@#") > 0 || index($0, "#?#") > 0) next
+
+    # dnsmasq & Unbound formats (only run regex when first char matches l/s/a)
+    if (c1 == "l" || c1 == "s" || c1 == "a") {
+        if ($0 ~ /^(local|server|address)=\//) {
+            rest = $0
+            sub(/^(local|server|address)=\//, "", rest)
+            slash = index(rest, "/")
+            if (slash > 1) {
+                tgt = substr(rest, slash + 1)
+                sub(/[ \t]*#.*$/, "", tgt)
+                if (tgt == "" || tgt == "#" || tgt == "0.0.0.0" || tgt == "127.0.0.1" || tgt == "::" || tgt == "::0" || tgt == "::1") {
+                    add_dom(substr(rest, 1, slash - 1))
+                }
             }
             next
         }
-        if (substr(rest, length(rest), 1) == "^" && index(rest, "$") == 0 && index(rest, "/") == 0 && index(rest, "*") == 0) {
-            d = tolower(substr(rest, 1, length(rest) - 1))
-            if (d ~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/ && d !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) {
-                seen[d] = 1
-            }
+        if (c1 == "l" && $0 ~ /^local-zone:[ \t]*/) {
+            rest = $0
+            sub(/^local-zone:[ \t]*"?/, "", rest)
+            sub(/[" \t].*$/, "", rest)
+            add_dom(rest)
+            next
         }
+    }
+
+    # Bare HTTP/HTTPS URL root entries
+    if (c1 == "h" && $0 ~ /^https?:\/\/[^\/ \t]+(\/)?([ \t]*(#.*)?)?$/) {
+        rest = $0
+        sub(/^https?:\/\//, "", rest)
+        sub(/\/.*$/, "", rest)
+        sub(/:[0-9]+$/, "", rest)
+        add_dom(rest)
         next
     }
-    sub(/#.*$/, "", $0)
+
+    # Hosts (0.0.0.0 / 127.0.0.1 / :: / ::1) or plain / wildcard domain lines
+    if (index($0, "#") > 0 || index($0, "!") > 0) sub(/[#!].*$/, "", $0)
     n = split($0, p, /[ \t]+/)
-    d = ""
-    if (n >= 2 && (p[1] == "0.0.0.0" || p[1] == "127.0.0.1")) {
-        d = tolower(p[2])
+    if (n >= 2 && (p[1] == "0.0.0.0" || p[1] == "127.0.0.1" || p[1] == "::" || p[1] == "::0" || p[1] == "::1")) {
+        for (i = 2; i <= n; i++) add_dom(p[i])
     } else if (n == 1) {
-        d = tolower(p[1])
-    }
-    if (d != "" && !(d in skip) && d ~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/ && d !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) {
-        seen[d] = 1
+        add_dom(p[1])
     }
 }
 END {
     for (d in bad) delete seen[d]
     for (d in ex) delete seen[d]
+    if (exf != "") {
+        for (d in bad) print "local=/" d "/" > exf
+        for (d in ex) print "local=/" d "/" > exf
+        close(exf)
+    }
     for (d in seen) {
         covered = 0
         pos = index(d, ".")
@@ -100,14 +172,67 @@ END {
         if (!covered) print "local=/" d "/"
     }
 }
-' | sort -T "$TMPDIR" > "$TMPDIR/merged.conf"
+' | sort -T "$TMPDIR" > "$out_conf"
+}
+
+PREV_CNT=0
+[ -s "$OUT" ] && PREV_CNT="$(wc -l < "$OUT" 2>/dev/null || echo 0)"
+
+MERGE_URL=""
+if [ "${1:-}" = "--merge-url" ]; then
+    MERGE_URL="${2:-}"
+    [ -n "$MERGE_URL" ] || { echo "Usage: $0 [--merge-url URL]" >&2; exit 1; }
+    echo "Fetching blacklist URL for merge: $MERGE_URL"
+    fetch_url "$MERGE_URL" "$TMPDIR/src_new" || { echo "Failed to fetch: $MERGE_URL" >&2; exit 1; }
+    parse_to_conf "$TMPDIR/src_new" "$TMPDIR/new.conf" "$TMPDIR/excl.conf"
+    if [ -s "$OUT" ]; then
+        sort -u -T "$TMPDIR" "$OUT" "$TMPDIR/new.conf" > "$TMPDIR/pre_merged.conf"
+        if [ -s "$TMPDIR/excl.conf" ]; then
+            awk 'NR==FNR{ex[$0]=1;next} !($0 in ex)' "$TMPDIR/excl.conf" "$TMPDIR/pre_merged.conf" > "$TMPDIR/merged.conf"
+            rm -f "$TMPDIR/pre_merged.conf"
+        else
+            mv "$TMPDIR/pre_merged.conf" "$TMPDIR/merged.conf"
+        fi
+    else
+        mv "$TMPDIR/new.conf" "$TMPDIR/merged.conf"
+    fi
+else
+    ALL_URLS="$URLS"
+    if [ -s "$CUSTOM_URLS" ]; then
+        EXTRA="$(grep -vE '^[[:space:]]*(#|$)' "$CUSTOM_URLS" 2>/dev/null || true)"
+        [ -n "$EXTRA" ] && ALL_URLS="$ALL_URLS
+$EXTRA"
+    fi
+    echo "Downloading blocklists..."
+    idx=0
+    for u in $ALL_URLS; do
+        idx=$((idx + 1))
+        if ! fetch_url "$u" "$TMPDIR/src_$idx"; then
+            if printf '%s\n' "$URLS" | grep -Fqx "$u"; then
+                echo "Failed to fetch built-in list: $u" >&2
+                exit 1
+            fi
+            echo "Warning: failed to fetch custom list: $u" >&2
+            rm -f "$TMPDIR/src_$idx"
+        fi
+    done
+    SRC_FILES="$(ls "$TMPDIR"/src_* 2>/dev/null || true)"
+    [ -n "$SRC_FILES" ] || { echo "No source blocklists fetched!" >&2; exit 1; }
+    parse_to_conf "$SRC_FILES" "$TMPDIR/merged.conf"
+fi
 
 [ -s "$TMPDIR/merged.conf" ] || { echo "Merged list is empty!" >&2; exit 1; }
 dnsmasq --test -C "$TMPDIR/merged.conf"
 mv "$TMPDIR/merged.conf" "$OUT"
 chmod 644 "$OUT"
 sync
-echo "Updated $OUT ($(wc -l < "$OUT") unique domain rules)"
+NEW_CNT="$(wc -l < "$OUT")"
+if [ -n "$MERGE_URL" ]; then
+    DIFF=$((NEW_CNT - PREV_CNT))
+    echo "Merged $MERGE_URL (+$DIFF net, $NEW_CNT unique rules)"
+else
+    echo "Updated $OUT ($NEW_CNT unique domain rules)"
+fi
 
 if [ -f /tmp/wifi/dnsmasq.conf ] && pgrep -x dnsmasq >/dev/null 2>&1; then
     /sbin/jmr-wifi dns-reload
