@@ -155,6 +155,7 @@ pre{background:#0b1015;border:1px solid var(--line);border-radius:7px;padding:8p
       <button onclick="ctrlBt(btDisc?'disc_off':'disc_on')" id="b_disc_btn">Discoverable</button>
       <button class="pri" onclick="scanBt('bredr')" id="b_sc1">Scan Audio (BR/EDR)</button>
       <button onclick="scanBt('auto')" id="b_sc2">Scan All (Auto)</button>
+      <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="b_boot" style="width:auto" onchange="ctrlBt(this.checked?'boot_on':'boot_off')"> Auto-on at Boot</label>
     </div>
   </div>
 
@@ -301,7 +302,8 @@ async function loadStatus(){
     // BT
     btPowered=(B.powered==='yes'); btDisc=(B.discoverable==='yes');
     $('b_ctrl').textContent=(B.name||'hci0')+' ('+(B.addr||'-')+')';
-    $('b_state').innerHTML=`<span class="dot ${btPowered?'ok':'bad'}"></span>Power:${esc(B.powered)} Pair:${esc(B.pairable)} Disc:${esc(B.discoverable)} ${B.ba_svc?'| BlueALSA OK':'| No BlueALSA'}`;
+    $('b_state').innerHTML=`<span class="dot ${btPowered?'ok':'bad'}"></span>Power:${esc(B.powered)} Pair:${esc(B.pairable)} Disc:${esc(B.discoverable)} Boot:${B.boot?'Auto':'Off'} ${B.ba_svc?'| BlueALSA OK':'| No BlueALSA'}`;
+    if(document.activeElement!==$('b_boot'))$('b_boot').checked=!!B.boot;
     const pbtn=$('b_pwr_btn');
     pbtn.textContent=btPowered?'Turn Off Bluetooth':'Turn On Bluetooth';
     pbtn.className=btPowered?'dan':'pri';

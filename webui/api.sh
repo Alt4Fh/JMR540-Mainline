@@ -213,6 +213,8 @@ cmd_status() {
     # Bluetooth & Audio
     bt_run=0; pgrep -x bluetoothd >/dev/null 2>&1 && bt_run=1
     ba_run=0; pgrep -x bluealsad >/dev/null 2>&1 && ba_run=1
+    bt_boot=0
+    [ -L /etc/runlevels/default/bluetooth ] && grep -q "^AutoEnable=true" /etc/bluetooth/main.conf 2>/dev/null && bt_boot=1
     bt_addr=""; bt_name=""; bt_pwr="no"; bt_pair="no"; bt_disc="no"
     bt_devs="[]"
     if [ "$bt_run" -eq 1 ]; then
@@ -288,8 +290,8 @@ cmd_status() {
         "$(jstr "$LTE_APN")" "$(jstr "$modem_st")" "$(jstr "$wwan_ip")" "$wds_up" \
         "$(jstr "$sim_st")" "$(jstr "$reg_st")" "$(jstr "$ps_st")" "$(jstr "$plmn")" "$(jstr "$rat")" \
         "$(jstr "$rssi")" "$(jstr "$rsrp")" "$(jstr "$snr")" "$(jstr "$lte_log")"
-    printf '"bt":{"svc":%d,"ba_svc":%d,"addr":"%s","name":"%s","powered":"%s","pairable":"%s","discoverable":"%s","devices":%s,"pcm":"%s","codec":"%s","running":"%s","vol":"%s","mute":"%s","playing":"%s","tracks":%s}' \
-        "$bt_run" "$ba_run" "$(jstr "$bt_addr")" "$(jstr "$bt_name")" "$(jstr "$bt_pwr")" "$(jstr "$bt_pair")" "$(jstr "$bt_disc")" "$bt_devs" \
+    printf '"bt":{"svc":%d,"ba_svc":%d,"boot":%d,"addr":"%s","name":"%s","powered":"%s","pairable":"%s","discoverable":"%s","devices":%s,"pcm":"%s","codec":"%s","running":"%s","vol":"%s","mute":"%s","playing":"%s","tracks":%s}' \
+        "$bt_run" "$ba_run" "$bt_boot" "$(jstr "$bt_addr")" "$(jstr "$bt_name")" "$(jstr "$bt_pwr")" "$(jstr "$bt_pair")" "$(jstr "$bt_disc")" "$bt_devs" \
         "$(jstr "$ba_pcm")" "$(jstr "$ba_codec")" "$(jstr "$ba_running")" "$(jstr "$ba_vol")" "$(jstr "$ba_mute")" "$(jstr "$play_file")" "$tracks"
     printf '}'
     )"
@@ -445,6 +447,8 @@ cmd_bt_ctrl() {
     act="$(get_param act)"
     case "$act" in
         power_on)
+            pgrep -x bluetoothd >/dev/null 2>&1 || { rc-service bluetooth start >/dev/null 2>&1 || true; sleep 1; }
+            pgrep -x bluealsad >/dev/null 2>&1 || rc-service bluealsa start >/dev/null 2>&1 || true
             out="$(timeout 10 bluetoothctl power on 2>&1 | tr '\r' '\n')"
             if printf '%s\n' "$out" | grep -q "Changing power on succeeded"; then
                 json_ok "Bluetooth turned on."
@@ -460,6 +464,21 @@ cmd_bt_ctrl() {
             fi
             timeout 2 bluetoothctl show 2>/dev/null | grep -q "Powered: no" && json_ok "Bluetooth turned off."
             json_err "Bluetooth power off failed: $(printf '%s\n' "$out" | tail -n1)"
+            ;;
+        boot_on)
+            [ -f /etc/bluetooth/main.conf ] && sed -i -E 's/^#?AutoEnable=.*/AutoEnable=true/' /etc/bluetooth/main.conf
+            rc-update add bluetooth default >/dev/null 2>&1 || true
+            rc-update add bluealsa default >/dev/null 2>&1 || true
+            touch /etc/runlevels/default/bluetooth /etc/runlevels/default/bluealsa /etc/init.d/bluetooth /etc/init.d/bluealsa 2>/dev/null || true
+            rc-update -u >/dev/null 2>&1 || true
+            json_ok "Bluetooth auto-start on boot enabled."
+            ;;
+        boot_off)
+            [ -f /etc/bluetooth/main.conf ] && sed -i -E 's/^#?AutoEnable=.*/AutoEnable=false/' /etc/bluetooth/main.conf
+            rc-update del bluetooth default >/dev/null 2>&1 || true
+            rc-update del bluealsa default >/dev/null 2>&1 || true
+            rc-update -u >/dev/null 2>&1 || true
+            json_ok "Bluetooth auto-start on boot disabled."
             ;;
         disc_on)   timeout 4 bluetoothctl discoverable on >/dev/null 2>&1 && json_ok "Discoverable enabled." ;;
         disc_off)  timeout 4 bluetoothctl discoverable off >/dev/null 2>&1 && json_ok "Discoverable disabled." ;;
