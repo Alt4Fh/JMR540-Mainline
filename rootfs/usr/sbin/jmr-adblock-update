@@ -2,7 +2,7 @@
 set -e
 
 OUT="/etc/dnsmasq.adblock.conf"
-TMPDIR="/tmp/jmr-adblock.$$"
+[ -d /data ] && TMPDIR="/data/.jmr-adblock.$$" || TMPDIR="/tmp/jmr-adblock.$$"
 WHITELIST="/etc/jmr-adblock.whitelist"
 mkdir -p "$TMPDIR"
 trap 'rm -rf "$TMPDIR"' EXIT
@@ -11,6 +11,7 @@ URLS="
 https://raw.githubusercontent.com/StevenBlack/hosts/refs/heads/master/alternates/fakenews-gambling-porn-social/hosts
 https://raw.githubusercontent.com/ph00lt0/blocklist/master/blocklist.txt
 https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/ultimate.txt
+https://big.oisd.nl/
 "
 
 echo "Downloading blocklists..."
@@ -48,8 +49,7 @@ BEGIN {
     if ($0 == "" || substr($0, 1, 1) ~ /^[#!\[]/) next
     if (substr($0, 1, 4) == "@@||") {
         rest = substr($0, 5)
-        sub(/\$.*$/, "", rest)
-        if (substr(rest, length(rest), 1) == "^") {
+        if (substr(rest, length(rest), 1) == "^" && index(rest, "$") == 0) {
             d = tolower(substr(rest, 1, length(rest) - 1))
             if (d ~ /^[a-z0-9.-]+\.[a-z0-9-]+$/) ex[d] = 1
         }
@@ -110,7 +110,5 @@ sync
 echo "Updated $OUT ($(wc -l < "$OUT") unique domain rules)"
 
 if [ -f /tmp/wifi/dnsmasq.conf ] && pgrep -x dnsmasq >/dev/null 2>&1; then
-    killall dnsmasq 2>/dev/null || true
-    sleep 1
-    dnsmasq -C /tmp/wifi/dnsmasq.conf -x /var/run/dnsmasq.pid
+    /sbin/jmr-wifi dns-reload
 fi
