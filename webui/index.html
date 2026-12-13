@@ -65,7 +65,7 @@ pre{background:#0b1015;border:1px solid var(--line);border-radius:7px;padding:8p
   <div class="tab on" onclick="tab('wifi',this)">Wi-Fi</div>
   <div class="tab" onclick="tab('lte',this)">LTE Modem</div>
   <div class="tab" onclick="tab('bt',this)">Bluetooth &amp; Audio</div>
-  <div class="tab" onclick="tab('home',this);loadHome()">Pi-hole &amp; WoL</div>
+  <div class="tab" onclick="tab('home',this)">Pi-hole &amp; WoL</div>
 </div>
 
 <!-- WIFI -->
@@ -188,9 +188,9 @@ pre{background:#0b1015;border:1px solid var(--line);border-radius:7px;padding:8p
       <div class="kvi"><span>Blocklist Rules</span><strong id="hm_qr">0</strong></div>
     </div>
     <div class="row">
-      <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_adb" style="width:auto"> Adblock</label>
-      <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_lan" style="width:auto"> LAN DNS (wlan0/usb0)</label>
-      <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_log" style="width:auto"> Query Log</label>
+      <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_adb" style="width:auto" onchange="saveDns()"> Adblock</label>
+      <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_lan" style="width:auto" onchange="saveDns()"> LAN DNS (wlan0/usb0)</label>
+      <label style="width:auto;margin:0;display:flex;gap:5px;align-items:center"><input type="checkbox" id="hm_log" style="width:auto" onchange="saveDns()"> Query Log</label>
       <button class="pri" onclick="saveDns()">Save &amp; Reload DNS</button>
       <button onclick="dnsAct('update_lists')">Update Blocklists</button>
       <button onclick="dnsAct('clear_log')">Clear Log</button>
@@ -249,6 +249,8 @@ function tab(name,el){
   document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));
   document.querySelectorAll('.panel').forEach(x=>x.classList.remove('on'));
   el.classList.add('on'); $('p_'+name).classList.add('on');
+  clearInterval(window._homeTimer);
+  if(name==='home'){loadHome();window._homeTimer=setInterval(()=>{if($('p_home').classList.contains('on'))loadHome()},5000)}
 }
 function fmtUp(s){s=+s||0;const h=Math.floor(s/3600),m=Math.floor((s%3600)/60);return h?h+'h '+m+'m':m+'m '+(s%60)+'s'}
 async function api(op,data){
@@ -385,7 +387,7 @@ async function loadHome(){
     $('wl_neigh').innerHTML=W.neigh.length?'<b>Discovered LAN Neighbors (click to fill)</b><table><tr><th>IP</th><th>MAC</th><th>Iface</th><th>State</th></tr>'+W.neigh.map(n=>`<tr class="pick" onclick="$('wl_mac').value='${esc(n.mac)}';$('wl_if').value='${esc(n.dev)}';$('wl_name').value='${esc(n.ip)}'"><td>${esc(n.ip)}</td><td>${esc(n.mac)}</td><td>${esc(n.dev)}</td><td>${esc(n.state)}</td></tr>`).join('')+'</table>':'';
   }catch(e){toast('Home error: '+e.message,1)}
 }
-async function saveDns(){const r=await api('dns_save',{adblock:$('hm_adb').checked?1:0,lan:$('hm_lan').checked?1:0,log:$('hm_log').checked?1:0});toast(r.ok?r.msg:r.error,!r.ok);loadHome()}
+async function saveDns(){toast('Reloading dnsmasq (~6s)...');const r=await api('dns_save',{adblock:$('hm_adb').checked?1:0,lan:$('hm_lan').checked?1:0,log:$('hm_log').checked?1:0});toast(r.ok?r.msg:r.error,!r.ok);setTimeout(loadHome,1500)}
 async function dnsAct(a,p){const r=await api('dns_rule',Object.assign({act:a},p||{}));toast(r.ok?r.msg:r.error,!r.ok);if(a==='wl_add')$('hm_wl_in').value='';setTimeout(loadHome,400)}
 async function wolAct(a,p){const r=await api('wol_act',Object.assign({act:a},p||{}));toast(r.ok?r.msg:r.error,!r.ok);if(a!=='wake')loadHome()}
 

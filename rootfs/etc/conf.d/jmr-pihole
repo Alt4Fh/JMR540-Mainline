@@ -1,4 +1,4 @@
 # Pi-hole-lite DNS settings for /sbin/jmr-wifi (dnsmasq)
 ADBLOCK_EN='1'
 DNS_LAN='1'
-DNS_LOG='0'
+DNS_LOG='1'

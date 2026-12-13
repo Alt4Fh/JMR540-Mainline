@@ -334,6 +334,13 @@ while true; do
         fi
     fi
 
+    # Cap /tmp/dnsmasq.log every ~2 min so tmpfs stays small without crond
+    if [ $((tick % 30)) -eq 0 ] && [ -f /tmp/dnsmasq.log ] && [ "$(wc -l < /tmp/dnsmasq.log 2>/dev/null || echo 0)" -gt 2000 ]; then
+        tail -n 800 /tmp/dnsmasq.log > /tmp/dnsmasq.log.1 2>/dev/null || true
+        mv -f /tmp/dnsmasq.log.1 /tmp/dnsmasq.log 2>/dev/null || true
+        [ -f /var/run/dnsmasq.pid ] && kill -USR2 "$(cat /var/run/dnsmasq.pid 2>/dev/null)" 2>/dev/null || true
+    fi
+
     printf 'mode=%s power=%s lte=%s wifi=%s\n' "$LED_MODE" "$p_desc" "$l_desc" "$w_desc" > "$STATE_DIR/summary"
     tick=$((tick + 1))
     sleep 4
