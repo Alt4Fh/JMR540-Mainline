@@ -724,6 +724,12 @@ cmd_wol_act() {
     esac
 }
 
+cmd_sys_reboot() {
+    [ "${REQUEST_METHOD:-GET}" = "POST" ] || json_err "POST required"
+    ( sleep 1; sync; /sbin/reboot ) </dev/null >/dev/null 2>&1 &
+    json_ok "Rebooting JMR540..."
+}
+
 OP="$(get_param op)"
 case "$OP" in
     status)      cmd_status ;;
@@ -741,5 +747,6 @@ case "$OP" in
     dns_save)    cmd_dns_save ;;
     dns_rule)    cmd_dns_rule ;;
     wol_act)     cmd_wol_act ;;
+    sys_reboot)  cmd_sys_reboot ;;
     *) json_err "Unknown operation '$OP'" ;;
 esac

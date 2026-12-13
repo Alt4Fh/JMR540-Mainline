@@ -58,6 +58,7 @@ pre{background:#0b1015;border:1px solid var(--line);border-radius:7px;padding:8p
     <span class="chip">Up <b id="c_up">-</b></span>
     <span class="chip" title="LED indicator state">LEDs <select id="c_led" onchange="setLed(this.value)" style="width:auto;padding:1px 4px;font-size:11.5px;border:0;background:transparent"><option value="normal">Normal</option><option value="quiet">Quiet</option><option value="off">Off</option></select></span>
     <button class="sm" onclick="loadStatus()">Refresh</button>
+    <button class="sm dan" onclick="sysReboot()">Reboot</button>
   </div>
 </header>
 
@@ -392,6 +393,7 @@ async function loadHome(){
 async function saveDns(){toast('Reloading dnsmasq (~6s)...');const r=await api('dns_save',{adblock:$('hm_adb').checked?1:0,lan:$('hm_lan').checked?1:0,log:$('hm_log').checked?1:0});toast(r.ok?r.msg:r.error,!r.ok);setTimeout(loadHome,1500)}
 async function dnsAct(a,p){const r=await api('dns_rule',Object.assign({act:a},p||{}));toast(r.ok?r.msg:r.error,!r.ok);if(a==='wl_add')$('hm_wl_in').value='';setTimeout(loadHome,400)}
 async function wolAct(a,p){const r=await api('wol_act',Object.assign({act:a},p||{}));toast(r.ok?r.msg:r.error,!r.ok);if(a!=='wake')loadHome()}
+async function sysReboot(){if(!confirm('Reboot JMR540 now?'))return;const r=await api('sys_reboot',{act:'1'});toast(r.ok?(r.msg||'Rebooting...'):r.error,!r.ok)}
 
 loadStatus();
 </script>
