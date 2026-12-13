@@ -7,22 +7,25 @@ mkdir -p /var/run/wpa_supplicant /var/run/hostapd /var/lib/misc /tmp/wifi /var/l
 
 apply_ssh_acl() {
     AP_LAN_IF="$1"
-    iptables -F INPUT 2>/dev/null || true
-    iptables -A INPUT -i lo -j ACCEPT
-    iptables -A INPUT -i usb0 -p tcp --dport 22 -j ACCEPT
-    iptables -A INPUT -i usb0 -p tcp --dport 21 -j ACCEPT
-    iptables -A INPUT -i usb0 -p tcp --dport 30000:30100 -j ACCEPT
-    if [ -n "$AP_LAN_IF" ]; then
-        iptables -A INPUT -i "$AP_LAN_IF" -p tcp --dport 22 -j ACCEPT
-        iptables -A INPUT -i "$AP_LAN_IF" -p tcp --dport 21 -j ACCEPT
-        iptables -A INPUT -i "$AP_LAN_IF" -p tcp --dport 30000:30100 -j ACCEPT
-    fi
-    iptables -A INPUT -p tcp --dport 22 -j DROP
-    iptables -A INPUT -p tcp --dport 21 -j DROP
-    iptables -A INPUT -p tcp --dport 30000:30100 -j DROP
-    iptables -A INPUT -i wwan0 -p tcp --dport 80 -j DROP
-    iptables -A INPUT -i wwan0 -p udp --dport 53 -j DROP
-    iptables -A INPUT -i wwan0 -p tcp --dport 53 -j DROP
+    for ipt in iptables ip6tables; do
+        [ "$ipt" = "ip6tables" ] && { command -v ip6tables >/dev/null 2>&1 && [ -e /proc/net/if_inet6 ] || continue; }
+        "$ipt" -F INPUT 2>/dev/null || true
+        "$ipt" -A INPUT -i lo -j ACCEPT 2>/dev/null || true
+        "$ipt" -A INPUT -i usb0 -p tcp --dport 22 -j ACCEPT 2>/dev/null || true
+        "$ipt" -A INPUT -i usb0 -p tcp --dport 21 -j ACCEPT 2>/dev/null || true
+        "$ipt" -A INPUT -i usb0 -p tcp --dport 30000:30100 -j ACCEPT 2>/dev/null || true
+        if [ -n "$AP_LAN_IF" ]; then
+            "$ipt" -A INPUT -i "$AP_LAN_IF" -p tcp --dport 22 -j ACCEPT 2>/dev/null || true
+            "$ipt" -A INPUT -i "$AP_LAN_IF" -p tcp --dport 21 -j ACCEPT 2>/dev/null || true
+            "$ipt" -A INPUT -i "$AP_LAN_IF" -p tcp --dport 30000:30100 -j ACCEPT 2>/dev/null || true
+        fi
+        "$ipt" -A INPUT -p tcp --dport 22 -j DROP 2>/dev/null || true
+        "$ipt" -A INPUT -p tcp --dport 21 -j DROP 2>/dev/null || true
+        "$ipt" -A INPUT -p tcp --dport 30000:30100 -j DROP 2>/dev/null || true
+        "$ipt" -A INPUT -i wwan0 -p tcp --dport 80 -j DROP 2>/dev/null || true
+        "$ipt" -A INPUT -i wwan0 -p udp --dport 53 -j DROP 2>/dev/null || true
+        "$ipt" -A INPUT -i wwan0 -p tcp --dport 53 -j DROP 2>/dev/null || true
+    done
 }
 
 wait_wlan0() {
@@ -101,7 +104,7 @@ WPEOF
     if [ -n "${STA_CIDR:-}" ]; then
         case "$STA_CIDR" in */*) ;; *) STA_CIDR="${STA_CIDR}/24" ;; esac
         GW="${STA_GW:-${STA_CIDR%.*}.1}"
-        ip addr flush dev wlan0 2>/dev/null || true
+        ip -4 addr flush dev wlan0 2>/dev/null || true
         ip addr add "$STA_CIDR" dev wlan0
         ip route replace default via "$GW" dev wlan0 metric 304
         printf 'nameserver %s\nnameserver 1.1.1.1\n' "$GW" > /etc/resolv.conf
@@ -123,7 +126,7 @@ start_ap() {
     SUBNET="${IP_CIDR%.*}"
     echo 100 > /sys/class/net/"$IFACE"/tx_queue_len 2>/dev/null || true
     ip link set "$IFACE" up
-    ip addr flush dev "$IFACE"
+    ip -4 addr flush dev "$IFACE"
     ip addr add "$IP_CIDR" dev "$IFACE"
     apply_ssh_acl "$IFACE"
     cat > /tmp/wifi/hostapd.conf << HPEOF
@@ -171,7 +174,7 @@ write_dnsmasq() {
 user=root
 group=root
 interface=$IFACE
-bind-interfaces
+bind-dynamic
 dhcp-range=${SUBNET}.50,${SUBNET}.150,255.255.255.0,12h
 dhcp-option=option:router,${IP_CIDR%/*}
 dhcp-option=option:dns-server,${IP_CIDR%/*}
@@ -184,7 +187,7 @@ DNEOF
         cat > /tmp/wifi/dnsmasq.conf << DNEOF
 user=root
 group=root
-bind-interfaces
+bind-dynamic
 resolv-file=/etc/resolv.conf
 server=1.1.1.1
 server=8.8.8.8

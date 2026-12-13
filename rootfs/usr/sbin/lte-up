@@ -44,7 +44,7 @@ done
 [ -n "$IP" ] || { echo "Timed out waiting for WDS IP"; cat /var/log/lte-wds.log; exit 1; }
 
 ip link set wwan0 up
-ip addr flush dev wwan0
+ip -4 addr flush dev wwan0
 ip addr add "$IP/30" dev wwan0
 ip route replace default via "$GW" dev wwan0 metric 200
 [ -n "$DNS1" ] && { grep -q "$DNS1" /etc/resolv.conf || sed -i "1i nameserver $DNS1 # lte-up" /etc/resolv.conf; }
