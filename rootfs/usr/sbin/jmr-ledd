@@ -137,8 +137,8 @@ while true; do
 
     rproc="$(read_sys /sys/class/remoteproc/remoteproc0/state)"
     [ -z "$rproc" ] && rproc="missing"
-    lte_booting=""; pgrep -f "/usr/sbin/jmr-lte-boot" >/dev/null 2>&1 && lte_booting=1
-    wifi_booting=""; pgrep -f "/sbin/jmr-wifi" >/dev/null 2>&1 && wifi_booting=1
+    lte_booting=""; pgrep -f "^(/bin/sh )?/usr/sbin/jmr-lte-boot" >/dev/null 2>&1 && lte_booting=1
+    wifi_booting=""; pgrep -f "^(/bin/sh )?/sbin/jmr-wifi" >/dev/null 2>&1 && wifi_booting=1
 
     # Power / Battery / Thermal telemetry (check every loop; sysfs+2 i2c reads = <5ms)
     read_power_hw
@@ -157,7 +157,7 @@ while true; do
     elif [ -n "$lte_booting" ] || [ -n "$wifi_booting" ]; then
         [ "$LED_MODE" = "quiet" ] && set_group power blue on || set_group power blue blink 250 250
         p_desc="starting"
-    elif [ "$rproc" != "running" ]; then
+    elif [ "$rproc" != "running" ] && [ "$sim_seen" -eq 1 ]; then
         [ "$LED_MODE" = "quiet" ] && set_group power red on || set_group power red blink 200 200
         p_desc="modem_down"
     elif [ "$on_usb" -eq 1 ]; then
