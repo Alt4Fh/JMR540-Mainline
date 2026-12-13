@@ -188,8 +188,12 @@ log-queries
 log-facility=/tmp/dnsmasq.log
 DNLOG
     fi
-    [ -s /etc/dnsmasq.custom.conf ] && echo "conf-file=/etc/dnsmasq.custom.conf" >> /tmp/wifi/dnsmasq.conf
-    [ "$ADBLOCK_EN" = "1" ] && [ -s /etc/dnsmasq.adblock.conf ] && echo "conf-file=/etc/dnsmasq.adblock.conf" >> /tmp/wifi/dnsmasq.conf
+    if [ -s /etc/dnsmasq.custom.conf ]; then
+        echo "conf-file=/etc/dnsmasq.custom.conf" >> /tmp/wifi/dnsmasq.conf
+    fi
+    if [ "$ADBLOCK_EN" = "1" ] && [ -s /etc/dnsmasq.adblock.conf ]; then
+        echo "conf-file=/etc/dnsmasq.adblock.conf" >> /tmp/wifi/dnsmasq.conf
+    fi
 }
 
 start_repeater() {
