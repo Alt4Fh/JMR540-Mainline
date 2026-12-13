@@ -157,7 +157,8 @@ write_dnsmasq() {
     local SUBNET="${IP_CIDR%.*}"
     ADBLOCK_EN="1"; DNS_LAN="1"; DNS_LOG="1"
     [ -f /etc/conf.d/jmr-pihole ] && . /etc/conf.d/jmr-pihole
-    cat > /tmp/wifi/dnsmasq.conf << DNEOF
+    if [ "$IFACE" != "none" ]; then
+        cat > /tmp/wifi/dnsmasq.conf << DNEOF
 user=root
 group=root
 interface=$IFACE
@@ -170,7 +171,18 @@ server=1.1.1.1
 server=8.8.8.8
 cache-size=1500
 DNEOF
-    if [ "$DNS_LAN" = "1" ]; then
+    else
+        cat > /tmp/wifi/dnsmasq.conf << DNEOF
+user=root
+group=root
+bind-interfaces
+resolv-file=/etc/resolv.conf
+server=1.1.1.1
+server=8.8.8.8
+cache-size=1500
+DNEOF
+    fi
+    if [ "$DNS_LAN" = "1" ] || [ "$IFACE" = "none" ]; then
         cat >> /tmp/wifi/dnsmasq.conf << DNLAN
 interface=usb0
 no-dhcp-interface=usb0
@@ -194,6 +206,16 @@ DNLOG
     if [ "$ADBLOCK_EN" = "1" ] && [ -s /etc/dnsmasq.adblock.conf ]; then
         echo "conf-file=/etc/dnsmasq.adblock.conf" >> /tmp/wifi/dnsmasq.conf
     fi
+}
+
+start_sta_dns() {
+    ADBLOCK_EN="1"; DNS_LAN="1"; DNS_LOG="1"
+    [ -f /etc/conf.d/jmr-pihole ] && . /etc/conf.d/jmr-pihole
+    [ "$DNS_LAN" = "1" ] || return 0
+    write_dnsmasq none ""
+    killall dnsmasq 2>/dev/null || true
+    sleep 1
+    dnsmasq -C /tmp/wifi/dnsmasq.conf -x /var/run/dnsmasq.pid
 }
 
 start_repeater() {
@@ -230,6 +252,7 @@ case "$1" in
     sta)
         stop_wifi
         start_sta "${2:-$STA_SSID}" "${3:-$STA_PASS}"
+        start_sta_dns
         ;;
     ap)
         stop_wifi
@@ -242,15 +265,19 @@ case "$1" in
     auto)
         case "${WIFI_MODE:-repeater}" in
             repeater) start_repeater "$STA_SSID" "$STA_PASS" "$AP_SSID" "$AP_PASS" "$AP_CHAN" "$AP_CIDR" ;;
-            sta) stop_wifi; start_sta "$STA_SSID" "$STA_PASS" ;;
+            sta) stop_wifi; start_sta "$STA_SSID" "$STA_PASS"; start_sta_dns ;;
             ap) stop_wifi; wait_wlan0; start_ap wlan0 "$AP_SSID" "$AP_PASS" "$AP_CHAN" "$AP_CIDR" ;;
             off) stop_wifi ;;
             *) echo "Unknown WIFI_MODE: $WIFI_MODE" >&2; exit 1 ;;
         esac
         ;;
     dns-reload)
-        IF_CUR="ap0"
-        ip link show ap0 >/dev/null 2>&1 || IF_CUR="wlan0"
+        IF_CUR="none"
+        if ip link show ap0 >/dev/null 2>&1; then
+            IF_CUR="ap0"
+        elif pgrep -x hostapd >/dev/null 2>&1; then
+            IF_CUR="wlan0"
+        fi
         write_dnsmasq "$IF_CUR" "${AP_CIDR:-192.168.10.1/24}"
         killall dnsmasq 2>/dev/null || true
         sleep 1
