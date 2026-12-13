@@ -271,7 +271,7 @@ while true; do
         esac
     fi
 
-    # Wi-Fi LED (distinct color per mode: STA=Cyan, STA+AP=Green, AP=Blue, Connecting=Amber, Off/Down=Red)
+    # Wi-Fi LED (distinct color per mode: STA=Amber, STA+AP=Green, AP=Blue, Connecting=Blue blink, Off/Down=Red)
     bt_conn=0
     ls /sys/class/bluetooth/hci0:* >/dev/null 2>&1 && bt_conn=1
     bt_play=0
@@ -296,10 +296,8 @@ while true; do
         set_led wifi_blue off
         w_desc="sta+ap"
     elif [ "$sta_ok" -eq 1 ]; then
-        # STA only: Cyan (Green + Blue)
-        set_led wifi_red off
-        [ "$LED_MODE" = "quiet" ] && set_led wifi_green on || set_led wifi_green net wlan0
-        set_led wifi_blue on
+        # STA only: Amber (Red + Green, matched PMIC MPP brightness)
+        set_group wifi amber on
         w_desc="sta"
     elif [ -n "$ap_if" ]; then
         # AP only: Blue
@@ -308,12 +306,8 @@ while true; do
         [ "$LED_MODE" = "quiet" ] && set_led wifi_blue on || set_led wifi_blue net "$ap_if"
         w_desc="ap"
     elif pgrep -x wpa_supplicant >/dev/null 2>&1; then
-        # Connecting: Amber
-        [ "$LED_MODE" = "quiet" ] && set_group wifi amber on || {
-            set_led wifi_red on
-            set_led wifi_green blink 250 250
-            set_led wifi_blue off
-        }
+        # Connecting: Blue fast blink
+        [ "$LED_MODE" = "quiet" ] && set_group wifi blue on || set_group wifi blue blink 250 250
         w_desc="connecting"
     elif [ "$bt_conn" -eq 1 ]; then
         set_led wifi_red on
